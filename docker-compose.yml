@@ -1,0 +1,50 @@
+# Self-hosting: pulls the published images, no build needed.
+#   cp .env.example .env      # then edit it: see the README, "Self-hosting with Docker Compose"
+#   docker compose up -d
+#     dashboard  http://localhost:${UI_PORT:-5173}
+#     api        http://localhost:${API_PORT:-8080}
+#     docs       http://localhost:${DOCS_PORT:-4321}
+# Every `docker compose up` first runs the `migrate` job, which brings the database up to date; the API starts after it succeeds.
+# Ports are bound to 127.0.0.1 on purpose: put a reverse proxy with HTTPS in front (README). To publish one directly, drop the "127.0.0.1:" prefix.
+# Pin a release with ABACUS_VERSION=1.2.3 in .env (default: latest). Building from source: docker-compose.dev.yml.
+services:
+  migrate:
+    image: ghcr.io/loggerheads-with-binary/abacus-migrate:${ABACUS_VERSION:-latest}
+    volumes: [abacus-data:/data]
+    restart: "no"
+  api:
+    image: ghcr.io/loggerheads-with-binary/abacus-api:${ABACUS_VERSION:-latest}
+    env_file: .env
+    environment:
+      ABACUS_DATABASE_URL: /data/abacus.db
+      ABACUS_BIND: 0.0.0.0:8080
+      # used when ABACUS_ENABLE_REDIS=true and ABACUS_REDIS_URL is not set
+      ABACUS_BUNDLED_REDIS_URL: redis://redis:6379
+    ports: ["127.0.0.1:${API_PORT:-8080}:8080"]
+    volumes: [abacus-data:/data]
+    depends_on:
+      migrate: { condition: service_completed_successfully }
+      redis: { condition: service_started, required: false }
+    healthcheck: { test: ["CMD", "abacus", "healthcheck"], interval: 15s, timeout: 5s, retries: 5, start_period: 10s }
+    restart: unless-stopped
+  # bundled flag cache: only used when ABACUS_ENABLE_REDIS=true and no ABACUS_REDIS_URL. No volume: losing it means cold reads.
+  redis:
+    image: redis:7-alpine
+    command: ["redis-server", "--save", "", "--appendonly", "no"]
+    restart: unless-stopped
+  ui:
+    image: ghcr.io/loggerheads-with-binary/abacus-ui:${ABACUS_VERSION:-latest}
+    environment:
+      ABACUS_PUBLIC_API_URL: ${ABACUS_PUBLIC_API_URL:-http://localhost:8080}
+      ABACUS_PUBLIC_DOCS_URL: ${ABACUS_PUBLIC_DOCS_URL:-http://localhost:4321}
+    ports: ["127.0.0.1:${UI_PORT:-5173}:8080"]
+    restart: unless-stopped
+  docs:
+    image: ghcr.io/loggerheads-with-binary/abacus-docs:${ABACUS_VERSION:-latest}
+    environment:
+      ABACUS_PUBLIC_API_URL: ${ABACUS_PUBLIC_API_URL:-http://localhost:8080}
+      ABACUS_PUBLIC_APP_URL: ${ABACUS_RP_ORIGIN:-http://localhost:5173}
+    ports: ["127.0.0.1:${DOCS_PORT:-4321}:8080"]
+    restart: unless-stopped
+volumes:
+  abacus-data:

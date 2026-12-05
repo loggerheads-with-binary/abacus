@@ -1,0 +1,12 @@
+/target
+*.db
+*.db-shm
+*.db-wal
+*.db-journal
+
+# deployable folder, local config, node
+/build
+.env
+node_modules
+dist
+.astro

@@ -1,0 +1,84 @@
+---
+title: Evaluation
+description: The POST /v1/evaluate call, its fields, the reason values, required inputs and error cases.
+---
+
+Evaluation is the one call your services make: given a flag, an environment and optionally a subject, abacus returns the variant and its value. It is a `POST /v1/evaluate`, and a read-only [API key](/docs/api-keys/) is enough to call it.
+
+```bash
+curl -s -X POST $API/v1/evaluate \
+  -H "Authorization: Bearer $KEY" -H 'content-type: application/json' \
+  -d '{"namespace":"default","environment":"prod","flag":"banner",
+       "subject_id":"user-42","attempt":2,"event_id":"req-7f3a"}'
+```
+
+The request and response schemas, with a try-it console, are in the [API reference](/docs/api-overview/).
+
+## Request
+
+| Field | Required | Meaning |
+|---|---|---|
+| `environment` | yes | Which environment's [config](/docs/concepts/#environment-configs) to use. |
+| `flag` | yes | The flag key. |
+| `namespace` | no | Defaults to `default`. |
+| `subject_id` | depends | The id to bucket. See the [strategy table](/docs/strategies/#order-of-checks). |
+| `attempt` | depends | 1-based attempt counter, required by [rotation](/docs/strategies/rotation/). |
+| `event_id` | no | Opaque correlation id, echoed back and logged. |
+
+The caller needs read access to the namespace and the environment. Any role, including a read-only key, may evaluate.
+
+## Response
+
+```json
+{
+  "event_id": "req-7f3a",
+  "namespace": "default",
+  "environment": "prod",
+  "flag": "banner",
+  "variant": "B",
+  "value": "green",
+  "reason": "rotation",
+  "version": 3
+}
+```
+
+`variant` is the variant key, `value` is its JSON value, and `version` is the [config version](/docs/flags/#versions-and-if_version) that produced the answer, useful to see which edit a user was served by. `event_id` is `null` when you did not send one.
+
+## Reasons
+
+| `reason` | Meaning |
+|---|---|
+| `disabled` | The [kill switch](/docs/flags/#enabled-and-the-kill-switch) is on; `off_variant` was served. |
+| `override` | The `subject_id` is in the config's [overrides](/docs/flags/#overrides). |
+| `static` | [Static strategy](/docs/strategies/static/). |
+| `percentage` | [Percentage strategy](/docs/strategies/percentage/). |
+| `phased` | [Phased strategy](/docs/strategies/phased/), a step is active. |
+| `before_first_phase` | Phased strategy, not started yet; `off_variant` served. |
+| `rotation` | [Rotation](/docs/strategies/rotation/), the attempt is within the variant list. |
+| `rotation_exhausted` | Rotation, the attempt is beyond the list; the `after` rule was applied. |
+| `scheduled` | [Scheduled strategy](/docs/strategies/scheduled/). |
+| `window` | [Window strategy](/docs/strategies/window/), inside the window. |
+| `window_off` | [Window strategy](/docs/strategies/window/), outside the window or on an excluded weekday; `default` served. |
+
+## Errors
+
+| Status | Message | Cause |
+|---|---|---|
+| 400 | `'subject_id' is required by this flag's strategy` | The strategy needs an id and none was sent. |
+| 400 | `'attempt' is required by this flag's strategy` | Rotation without `attempt`. |
+| 400 | `attempt starts at 1` | `attempt` was `0`. |
+| 401 | `missing or invalid API key` | No token, or an unknown, revoked or expired one. |
+| 403 | `you do not have permission for this action` | The key or user cannot read that namespace or environment. |
+| 403 | `password change required before using the API` | A user session whose password change is pending. |
+| 404 | `flag not found` | No such flag in the namespace. |
+| 404 | `flag has no config in this environment` | The flag exists but was never configured for that environment. |
+
+The complete list is in the [error reference](/docs/errors/).
+
+## Logging
+
+Each successful evaluation writes one JSON log line (level `info`, message `evaluated`) with `event_id`, namespace, environment, flag, variant, reason and version. **`subject_id` is deliberately not logged** since it may be personal data; `event_id` is the join key to your own logs. Nothing is persisted per evaluation, and there are no counters yet: see [limitations](/docs/limitations/).
+
+## Performance notes
+
+Each call reads the flag and its config from the database; there is no cache in this version, and evaluation is one request per flag (no batch endpoint). Cache the result in your service if you evaluate the same flag per request at high volume, and be aware that [phased](/docs/strategies/phased/) and [scheduled](/docs/strategies/scheduled/) results can change with time.

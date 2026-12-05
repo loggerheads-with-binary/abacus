@@ -1,0 +1,119 @@
+---
+title: API overview
+description: Base URL, authentication, conventions, and a map from "what I want to do" to the endpoint that does it.
+---
+
+The abacus API is a JSON-over-HTTP API. Every endpoint below this page has its own reference with parameters, request and response schemas, example payloads, code samples in several languages, and a **Try in Playground** console that calls your own server.
+
+<Callout type="info">
+  The reference is generated from the server's own `openapi.yaml`, so it cannot drift from the code. You can fetch the same document from `GET /openapi.yaml` on your API host to generate a client in any language.
+</Callout>
+
+## Base URL and format
+
+- **Base URL:** wherever you deployed the API (`http://localhost:8080` in a default setup). The playground and the code samples use the URL this site was built with; see [deployment](/docs/deployment/).
+- **Requests with a body** are JSON: send `Content-Type: application/json`.
+- **Responses** are JSON, except `GET /healthz` (plain `ok`) and `GET /openapi.yaml` (YAML).
+- **Timestamps** are RFC 3339 strings in UTC.
+- **Names** (namespaces, environments, flags) are lowercase `a-z 0-9 . _ -`, up to 64 characters.
+
+## Authentication
+
+Send a token on every request except the health check, the spec, and the login endpoints:
+
+```http
+Authorization: Bearer <token>
+```
+
+`X-API-Key: <token>` works too. There are two kinds of token, and both resolve to the same permission set (namespaces, environments, whether the holder may write, and any approval requirement):
+
+| Token | Looks like | Obtain it with | Use it for |
+|---|---|---|---|
+| **Session** | `abs_…` | [Log in](/docs/api/auth/login/) or [passkey login](/docs/api/passkeys/passkey-login-finish/) | The dashboard and anything a person does. Expires after `ABACUS_SESSION_HOURS` (12 by default). |
+| **API key** | `abk_…` | [Create a key](/docs/api/api-keys/create-key/) (shown once) | Your services calling [evaluate](/docs/api/evaluation/evaluate/). Never broader than the user who made it. |
+
+API keys cannot manage users, mint other keys, manage passkeys, read [`/v1/me`](/docs/api/auth/me/), or approve and reject requests: those need a signed-in person. For the model behind scopes, see [users and roles](/docs/users-and-roles/) and [authentication](/docs/authentication/).
+
+<Callout type="warn">
+  A new user, and the seeded `admin`, must change their password before anything else works. Until they do, a session gets `403 password change required before using the API` everywhere except logout, `GET /v1/me`, the password endpoints and the passkey endpoints.
+</Callout>
+
+## Errors
+
+A failed request returns a status code and `{"error": "<message>"}`. The usual ones:
+
+| Status | Meaning |
+|---|---|
+| `400` | The request is understood but invalid: a config whose weights do not sum to 100, a missing `subject_id`, a bad name. The body is `{"error": …}`. |
+| `401` | No token, a bad, revoked or expired token, or a failed login. |
+| `403` | Authenticated, but not allowed: outside your namespaces or environments, read-only, an approval requirement, or a pending password change. |
+| `404` | The flag, environment, user, key or approval does not exist. |
+| `409` | A conflict: the name already exists, the config changed since you read it (`if_version`), or an approval was already decided. |
+| `400` / `415` / `422` | A body that is not valid JSON, or is missing a required field, is rejected by the web framework with a **plain-text** message instead of the JSON shape. |
+
+Every message, and what to do about it, is on the [errors](/docs/errors/) page.
+
+## Changing flag configs safely
+
+A flag has one config per environment, and each config carries a **version**. When you save, send the version you read as `if_version`; if someone else saved in between you get `409` instead of silently overwriting their change. `if_version: 0` means "create, and fail if it already exists". See [Set a flag's configuration](/docs/api/flags/put-flag-config/).
+
+## Find the endpoint you need
+
+<Cards>
+  <Card title="Ask which variant a user gets" href="/docs/api/evaluation/evaluate/">
+    The hot path. One call, one answer, sticky per subject. Read [evaluation](/docs/evaluation/) first for what the inputs mean.
+  </Card>
+  <Card title="Create a flag and configure it" href="/docs/api/flags/create-flag/">
+    Define the flag, then [set its configuration](/docs/api/flags/put-flag-config/) for each environment. Strategies are in [strategies](/docs/strategies/).
+  </Card>
+  <Card title="Move a config between environments" href="/docs/api/promotion/promote/">
+    Preview with `dry_run`, then promote. Protected environments turn it into an [approval request](/docs/api/approvals/list-approvals/).
+  </Card>
+  <Card title="Review and approve a promotion" href="/docs/api/approvals/approve-approval/">
+    A second person approves, rejects, or the requester [withdraws](/docs/api/approvals/cancel-approval/) it.
+  </Card>
+  <Card title="Mint an API key for a service" href="/docs/api/api-keys/create-key/">
+    Scoped to namespaces and environments, read-only or read-write.
+  </Card>
+  <Card title="Add or remove users" href="/docs/api/users/create-user/">
+    Permissions can never exceed your own.
+  </Card>
+  <Card title="See who changed what" href="/docs/api/audit/list-audit/">
+    The audit log, with before and after for config changes.
+  </Card>
+  <Card title="Manage namespaces and environments" href="/docs/api/environments-namespaces/list-environments/">
+    The two axes flags live on. Creating either needs an admin.
+  </Card>
+</Cards>
+
+## Your first request
+
+```bash
+curl -X POST http://localhost:8080/v1/evaluate \
+  -H "Authorization: Bearer abk_…" \
+  -H "Content-Type: application/json" \
+  -d '{"environment":"prod","flag":"new-checkout","subject_id":"user-1842"}'
+```
+
+```json
+{
+  "event_id": null,
+  "namespace": "default",
+  "environment": "prod",
+  "flag": "new-checkout",
+  "variant": "true",
+  "value": true,
+  "reason": "percentage",
+  "version": 3
+}
+```
+
+`reason` tells you why you got that answer (`disabled`, `override`, `static`, `percentage`, `phased`, `rotation`, `scheduled`, and a few more), which is the first thing to look at when a result surprises you. The full list is on the [evaluation](/docs/evaluation/) page. For a complete walkthrough from an empty database, follow the [quickstart](/docs/quickstart/).
+
+## Using the playground
+
+Each endpoint page has a **Try in Playground** button. It sends the request from your browser straight to the API, so:
+
+1. Paste a token into the **Authorization** field. A session token (`abs_…`) works, and so does an API key. The dashboard's **API keys** page can mint one.
+2. The API must allow this site's origin. If the request fails with a network error and nothing in the server log, that is cross-origin blocking: add this site's origin to `ABACUS_CORS_ORIGINS` (see [configuration](/docs/configuration/)).
+3. Requests are real. Calls to write endpoints change real data, so point the playground at a non-production API when you experiment.

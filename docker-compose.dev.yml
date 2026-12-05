@@ -1,0 +1,53 @@
+# Development: builds every image from source.
+#   docker compose -f docker-compose.dev.yml up --build        (reads ./.env; copy .env.example first)
+# Installing? Use docker-compose.yml, which pulls published images.
+#   dashboard  http://localhost:${UI_PORT:-5173}
+#   api        http://localhost:${API_PORT:-8080}
+#   docs       http://localhost:${DOCS_PORT:-4321}
+# Change ports or host names in .env and keep ABACUS_RP_ORIGIN / ABACUS_PUBLIC_* consistent with them.
+services:
+  migrate:
+    build: { context: ., dockerfile: docker/migrate.Dockerfile }
+    volumes: [abacus-data:/data]
+    restart: "no"
+
+  api:
+    build: { context: ., dockerfile: docker/api.Dockerfile }
+    env_file: .env
+    environment:
+      ABACUS_DATABASE_URL: /data/abacus.db
+      ABACUS_BIND: 0.0.0.0:8080
+      # used when ABACUS_ENABLE_REDIS=true and ABACUS_REDIS_URL is not set
+      ABACUS_BUNDLED_REDIS_URL: redis://redis:6379
+    ports: ["${API_PORT:-8080}:8080"]
+    volumes: [abacus-data:/data]
+    depends_on:
+      migrate: { condition: service_completed_successfully }
+      redis: { condition: service_started, required: false }
+    healthcheck: { test: ["CMD", "abacus", "healthcheck"], interval: 15s, timeout: 5s, retries: 5, start_period: 10s }
+    restart: unless-stopped
+
+  # bundled flag cache: only used when ABACUS_ENABLE_REDIS=true and no ABACUS_REDIS_URL. No volume: losing it means cold reads.
+  redis:
+    image: redis:7-alpine
+    command: ["redis-server", "--save", "", "--appendonly", "no"]
+    restart: unless-stopped
+
+  ui:
+    build: { context: ., dockerfile: docker/ui.Dockerfile }
+    environment:
+      ABACUS_PUBLIC_API_URL: ${ABACUS_PUBLIC_API_URL:-http://localhost:8080}
+      ABACUS_PUBLIC_DOCS_URL: ${ABACUS_PUBLIC_DOCS_URL:-http://localhost:4321}
+    ports: ["${UI_PORT:-5173}:8080"]
+    restart: unless-stopped
+
+  docs:
+    build: { context: ., dockerfile: docker/site.Dockerfile }
+    environment:
+      ABACUS_PUBLIC_API_URL: ${ABACUS_PUBLIC_API_URL:-http://localhost:8080}
+      ABACUS_PUBLIC_APP_URL: ${ABACUS_RP_ORIGIN:-http://localhost:5173}
+    ports: ["${DOCS_PORT:-4321}:8080"]
+    restart: unless-stopped
+
+volumes:
+  abacus-data:

@@ -1,0 +1,32 @@
+{
+  "title": "abacus",
+  "pages": [
+    "---Getting started---",
+    "index",
+    "quickstart",
+    "concepts",
+    "---Flags and strategies---",
+    "flags",
+    "strategies",
+    "bucketing",
+    "evaluation",
+    "---Operations---",
+    "promotion",
+    "approvals",
+    "audit-log",
+    "configuration",
+    "deployment",
+    "---Access control---",
+    "users-and-roles",
+    "authentication",
+    "api-keys",
+    "---API reference---",
+    "api-overview",
+    "...api",
+    "---More---",
+    "errors",
+    "recipes",
+    "limitations",
+    "glossary"
+  ]
+}

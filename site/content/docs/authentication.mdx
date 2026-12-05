@@ -1,0 +1,85 @@
+---
+title: Authentication
+description: Password login, sessions, the forced password change, passkeys and passkey-only accounts.
+---
+
+People authenticate with a username and password, or with a passkey, and receive a session token. Every user has a password at first; a user can later add passkeys and remove the password to become passkey-only. Services do not log in; they use [API keys](/docs/api-keys/).
+
+Request and response shapes are in the [API reference](/docs/api-overview/).
+
+## Tokens
+
+Send a token as `Authorization: Bearer <token>`, or in an `X-API-Key` header. A token starting with `abs_` is looked up as a **session**; any other is looked up as an [API key](/docs/api-keys/). Only the SHA-256 hash of a token is stored.
+
+A missing, unknown, revoked or expired token returns `401 missing or invalid API key`.
+
+## Password login
+
+```bash
+curl -s -X POST $API/v1/auth/login -H 'content-type: application/json' \
+  -d '{"username":"alice","password":"..."}'
+```
+
+```json
+{ "token": "abs_…", "expires_at": "2026-12-03T20:00:00.000Z",
+  "must_change_password": false, "user": { "username": "alice", "role": "user", "...": "..." } }
+```
+
+Any failure returns `401 invalid credentials`: wrong password, unknown user, or a passkey-only user trying a password. Passwords are hashed with Argon2id. For unknown users the server still performs a hash verification, so response time does not reveal whether a username exists. There is **no rate limiting or lockout**, see [limitations](/docs/limitations/).
+
+## Sessions
+
+A session lasts `ABACUS_SESSION_HOURS` (12 by default, see [configuration](/docs/configuration/)) from login, with no sliding renewal. `POST /v1/auth/logout` deletes it. Sessions are also deleted when the user [changes their password](#changing-your-password) (all the others, not the current one) or is deleted. Expired sessions are purged whenever a new session is created.
+
+## Forced password change
+
+A user created by someone else, and the seeded [super admin](/docs/users-and-roles/#super-admin), start with `must_change_password: true`. Until it is cleared, every endpoint answers `403 password change required before using the API`, except these:
+
+- `POST /v1/auth/logout`, `GET /v1/me`
+- `POST /v1/me/password` and `DELETE /v1/me/password`
+- `GET /v1/me/passkeys`, `POST /v1/me/passkeys/register/start`, `POST /v1/me/passkeys/register/finish`, `DELETE /v1/me/passkeys/{id}`
+
+The flag is cleared by setting a new password, or by removing the password after registering a passkey.
+
+## Changing your password
+
+`POST /v1/me/password` with `{"current_password": "...", "new_password": "..."}`. The rules:
+
+- 8 to 256 characters;
+- `current_password` is required if the account has a password, and the new one must differ from it;
+- a passkey-only account has no current password, and may set one without it.
+
+## Passkeys
+
+A passkey is a WebAuthn credential held by the user's device or password manager. abacus supports **any number of passkeys per user** and uses them as a complete login method: no password is asked. Both ceremonies take two calls, and the server keeps the in-progress state in the database (single use, valid for 5 minutes), so any instance can finish what another started.
+
+<Callout type="info">
+Passkeys are bound to the dashboard's origin and domain (`ABACUS_RP_ORIGIN` and `ABACUS_RP_ID`), and need HTTPS except on `localhost`. See [configuration](/docs/configuration/#passkey-settings).
+</Callout>
+### Registering a passkey
+
+While logged in, for example right after the forced password change:
+
+1. `POST /v1/me/passkeys/register/start` returns `{ "challenge_id": "…", "options": { "publicKey": { … } } }`. Pass `options.publicKey` to `navigator.credentials.create()`. Credentials the user already has are excluded, so a device cannot be registered twice.
+2. `POST /v1/me/passkeys/register/finish` with `{ "challenge_id": "…", "name": "MacBook", "credential": <the browser's result> }` stores it and returns `{ "id", "name" }`. `name` is optional and defaults to `passkey`.
+
+The binary fields are base64url, so in a browser use a helper such as `@simplewebauthn/browser`, or convert the buffers yourself. The dashboard does this for you.
+
+`GET /v1/me/passkeys` lists them (id, name, created, last used) and `DELETE /v1/me/passkeys/{id}` removes one.
+
+### Logging in with a passkey
+
+Login is username first: the server needs to know whose passkeys to offer.
+
+1. `POST /v1/auth/passkey/start` with `{"username": "alice"}` returns `{ "challenge_id", "options" }`. Pass `options.publicKey` to `navigator.credentials.get()`.
+2. `POST /v1/auth/passkey/finish` with `{ "challenge_id", "credential" }` returns the same response as [password login](#password-login).
+
+An unknown user, or a user with no passkeys, gets `401 invalid credentials`. After a successful login the credential's signature counter and last-used time are updated. Resident (discoverable, username-less) login is not offered.
+
+## Passkey-only accounts
+
+A user has **one password or none**. To go passwordless: register at least one passkey, then `DELETE /v1/me/password`. Without a passkey this fails with `400 register a passkey before removing the password`. To keep the account from locking itself out, removing the last passkey of a passwordless account is refused: `400 this is your only way to log in: set a password first`.
+
+Initial setup always has a password: the super admin and every created user begin with one, so nobody starts passkey-only. If a passkey-only user loses all their passkeys, an admin has to [delete and recreate](/docs/users-and-roles/#deleting-users) the user, or someone with access to the host can give them a password with [break-glass](/docs/users-and-roles/#break-glass-lost-super-admin-password). See [limitations](/docs/limitations/).
+
+The relevant [audit](/docs/audit-log/) actions are `user.password_change`, `user.password_remove`, `passkey.add` and `passkey.remove`.

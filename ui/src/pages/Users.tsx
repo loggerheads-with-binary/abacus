@@ -1,0 +1,265 @@
+import { Badge, Button, Group, Modal, PasswordInput, Select, Stack, Switch, Table, TagsInput, Text, TextInput, Title, Tooltip } from "@mantine/core";
+import { useDisclosure } from "@mantine/hooks";
+import { IconPlus, IconTrash, IconWand } from "@tabler/icons-react";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useState } from "react";
+import { del, get, patch, post } from "../api";
+import { useAuth } from "../auth";
+import { useEnvironments, useNamespaces } from "../hooks";
+import type { User } from "../types";
+import { describeScope, fmtTime, notifyError, notifyOk, randomPassword } from "../util";
+import { UserAvatar } from "../components/UserAvatar";
+
+function AddUserModal({ opened, onClose }: { opened: boolean; onClose: () => void }) {
+  const { isAdmin, user: me } = useAuth();
+  const qc = useQueryClient();
+  const ns = useNamespaces();
+  const envs = useEnvironments();
+  const [f, setF] = useState({
+    username: "",
+    name: "",
+    email: "",
+    password: "",
+    role: "user",
+    namespaces: [] as string[],
+    environments: [] as string[],
+    edit_namespaces: undefined as string[] | undefined,
+    edit_environments: undefined as string[] | undefined,
+    write: false,
+    approval_envs: [] as string[],
+    add_users: false,
+    delete_users: false,
+    approve: false,
+  });
+  const set = <K extends keyof typeof f>(k: K, v: (typeof f)[K]) => setF({ ...f, [k]: v });
+  const mp = me!.permissions;
+  const m = useMutation({
+    mutationFn: () => post("/v1/users", f),
+    onSuccess: () => {
+      notifyOk(`${f.username} must change this temporary password on first sign-in.`, "User created");
+      void qc.invalidateQueries({ queryKey: ["users"] });
+      onClose();
+    },
+    onError: (e) => notifyError(e, "Could not create user"),
+  });
+  return (
+    <Modal opened={opened} onClose={onClose} title="Add user" size="lg">
+      <Stack>
+        <Group grow align="flex-start">
+          <TextInput label="Username" description="a-z 0-9 - _ ." value={f.username} onChange={(e) => set("username", e.currentTarget.value)} data-autofocus />
+          <TextInput label="Name" description="Optional, shown instead of the username." value={f.name} onChange={(e) => set("name", e.currentTarget.value)} />
+        </Group>
+        <Group grow align="flex-start">
+          <TextInput label="Email" description="Optional. Unique. They can sign in with it too." value={f.email} onChange={(e) => set("email", e.currentTarget.value)} />
+          <PasswordInput
+            label="Temporary password"
+            description="8+ characters. They must change it at first sign-in."
+            value={f.password}
+            onChange={(e) => set("password", e.currentTarget.value)}
+            rightSection={
+              <Tooltip label="Generate">
+                <IconWand size={16} style={{ cursor: "pointer" }} onClick={() => set("password", randomPassword())} />
+              </Tooltip>
+            }
+          />
+        </Group>
+        <Select
+          label="Role"
+          allowDeselect={false}
+          data={[{ value: "user", label: "User: only the permissions below" }, ...(isAdmin ? [{ value: "admin", label: "Admin: everything" }] : [])]}
+          value={f.role}
+          onChange={(v) => v && set("role", v)}
+        />
+        {f.role === "user" && (
+          <>
+            <Text size="xs" c="dimmed">
+              You can only grant what you hold yourself: namespaces {describeScope(mp.namespaces)}, environments {describeScope(mp.environments)}
+              {mp.write ? ", editing" : ", read only"}.
+              {mp.approval_envs.length > 0 && ` Your approval requirement (${mp.approval_envs.join(", ")}) is inherited automatically.`}
+            </Text>
+            <TagsInput label="Namespaces" description='Names, or * for all. Press Enter after each.' data={["*", ...(ns.data ?? [])]} value={f.namespaces} onChange={(v) => set("namespaces", v)} />
+            <TagsInput label="Environments" data={["*", ...(envs.data ?? [])]} value={f.environments} onChange={(v) => set("environments", v)} />
+            <TagsInput label="Can edit in namespaces" description="Read scope above is the default. Narrow it to allow editing only some." data={["*", ...(ns.data ?? [])]} value={f.edit_namespaces ?? f.namespaces} onChange={(v) => set("edit_namespaces", v)} />
+            <TagsInput label="Can edit in environments" description="Read scope above is the default. Needs 'Can edit flags'." data={["*", ...(envs.data ?? [])]} value={f.edit_environments ?? f.environments} onChange={(v) => set("edit_environments", v)} />
+            <TagsInput
+              label="Needs approval for"
+              description="Promotions into these environments wait for another user's approval, and direct edits there are blocked."
+              data={envs.data ?? []}
+              value={Array.from(new Set([...f.approval_envs, ...mp.approval_envs]))}
+              onChange={(v) => set("approval_envs", v)}
+            />
+            <Group>
+              <Switch label="Can edit flags" checked={f.write} disabled={!mp.write} onChange={(e) => set("write", e.currentTarget.checked)} />
+              <Switch label="Can add users" checked={f.add_users} disabled={!mp.add_users} onChange={(e) => set("add_users", e.currentTarget.checked)} />
+              <Switch label="Can delete users" checked={f.delete_users} disabled={!mp.delete_users} onChange={(e) => set("delete_users", e.currentTarget.checked)} />
+              <Switch label="Can approve" checked={f.approve} disabled={!mp.approve} onChange={(e) => set("approve", e.currentTarget.checked)} />
+            </Group>
+          </>
+        )}
+        <Group justify="flex-end">
+          <Button variant="subtle" onClick={onClose}>
+            Cancel
+          </Button>
+          <Button loading={m.isPending} disabled={!f.username || f.password.length < 8} onClick={() => m.mutate()}>
+            Create user
+          </Button>
+        </Group>
+      </Stack>
+    </Modal>
+  );
+}
+
+export default function Users() {
+  const { user: me, isAdmin } = useAuth();
+  const qc = useQueryClient();
+  const [adding, a] = useDisclosure();
+  const q = useQuery({ queryKey: ["users"], queryFn: () => get<User[]>("/v1/users") });
+  const remove = useMutation({
+    mutationFn: (name: string) => del(`/v1/users/${name}`),
+    onSuccess: (_, name) => {
+      notifyOk(`${name} deleted; their sessions and API keys are revoked.`);
+      void qc.invalidateQueries({ queryKey: ["users"] });
+    },
+    onError: (e) => notifyError(e, "Could not delete"),
+  });
+  const setApprove = useMutation({
+    mutationFn: (v: { name: string; approve: boolean }) => patch(`/v1/users/${v.name}`, { approve: v.approve }),
+    onSuccess: (_, v) => {
+      notifyOk(`${v.name} ${v.approve ? "can now approve" : "can no longer approve"}.`);
+      void qc.invalidateQueries({ queryKey: ["users"] });
+    },
+    onError: (e) => notifyError(e, "Could not change approve access"),
+  });
+  const mp = me!.permissions;
+  return (
+    <Stack>
+      <Group justify="space-between">
+        <div>
+          <Title order={2}>Users</Title>
+          <Text size="sm" c="dimmed">
+            You can add and delete users whose permissions are no greater than yours.
+          </Text>
+        </div>
+        <Button leftSection={<IconPlus size={16} />} disabled={!(isAdmin || mp.add_users)} onClick={a.open}>
+          Add user
+        </Button>
+      </Group>
+      <Table highlightOnHover verticalSpacing="sm">
+        <Table.Thead>
+          <Table.Tr>
+            <Table.Th>User</Table.Th>
+            <Table.Th>Role</Table.Th>
+            <Table.Th>Namespaces</Table.Th>
+            <Table.Th>Environments</Table.Th>
+            <Table.Th>Can</Table.Th>
+            <Table.Th>Sign-in</Table.Th>
+            <Table.Th>Created</Table.Th>
+            <Table.Th>Last login</Table.Th>
+            <Table.Th />
+          </Table.Tr>
+        </Table.Thead>
+        <Table.Tbody>
+          {(q.data ?? []).map((u) => {
+            const p = u.permissions;
+            const deletable = (isAdmin || mp.delete_users) && u.id !== me!.id && u.role !== "super_admin";
+            return (
+              <Table.Tr key={u.id}>
+                <Table.Td>
+                  <Group gap="sm" wrap="nowrap">
+                    <UserAvatar user={u} size="sm" />
+                    <div>
+                      <Text fw={600} size="sm">
+                        {u.name || u.username}
+                        {u.id === me!.id && (
+                          <Text span size="xs" c="dimmed">
+                            {" "}
+                            (you)
+                          </Text>
+                        )}
+                      </Text>
+                      <Text size="xs" c="dimmed">
+                        {u.name ? `${u.username} · ` : ""}
+                        {u.email ?? "no email"}
+                      </Text>
+                    </div>
+                  </Group>
+                </Table.Td>
+                <Table.Td>
+                  <Badge variant="light" color={u.role === "user" ? "gray" : "violet"}>
+                    {u.role.replace("_", " ")}
+                  </Badge>
+                </Table.Td>
+                <Table.Td>{describeScope(p.namespaces)}</Table.Td>
+                <Table.Td>
+                  {describeScope(p.environments)}
+                  {p.approval_envs.length > 0 && (
+                    <Text size="xs" c="yellow.8">
+                      approval: {describeScope(p.approval_envs)}
+                    </Text>
+                  )}
+                </Table.Td>
+                <Table.Td>
+                  <Group gap={4}>
+                    <Badge size="xs" variant="outline" color={p.write ? "blue" : "gray"}>
+                      {p.write ? "edit" : "read"}
+                    </Badge>
+                    {p.add_users && (
+                      <Badge size="xs" variant="outline">
+                        add users
+                      </Badge>
+                    )}
+                    {p.delete_users && (
+                      <Badge size="xs" variant="outline">
+                        delete users
+                      </Badge>
+                    )}
+                    {isAdmin ? (
+                      <Switch size="xs" label="approve" checked={p.approve} disabled={setApprove.isPending} onChange={(e) => setApprove.mutate({ name: u.username, approve: e.currentTarget.checked })} />
+                    ) : (
+                      p.approve && (
+                        <Badge size="xs" variant="outline">
+                          approve
+                        </Badge>
+                      )
+                    )}
+                  </Group>
+                </Table.Td>
+                <Table.Td>
+                  <Text size="xs">
+                    {u.has_password ? "password" : "passkey only"}
+                    {u.must_change_password && " · must change"}
+                  </Text>
+                </Table.Td>
+                <Table.Td>
+                  <Text size="xs" c="dimmed">
+                    {fmtTime(u.created_at)}
+                  </Text>
+                </Table.Td>
+                <Table.Td>
+                  <Text size="xs" c="dimmed">
+                    {fmtTime(u.last_login_at) || "never"}
+                  </Text>
+                </Table.Td>
+                <Table.Td>
+                  {deletable && (
+                    <Button
+                      size="compact-xs"
+                      variant="subtle"
+                      color="red"
+                      leftSection={<IconTrash size={14} />}
+                      loading={remove.isPending && remove.variables === u.username}
+                      onClick={() => window.confirm(`Delete ${u.username}? Their sessions and API keys stop working immediately.`) && remove.mutate(u.username)}
+                    >
+                      Delete
+                    </Button>
+                  )}
+                </Table.Td>
+              </Table.Tr>
+            );
+          })}
+        </Table.Tbody>
+      </Table>
+      {a && <AddUserModal opened={adding} onClose={a.close} />}
+    </Stack>
+  );
+}

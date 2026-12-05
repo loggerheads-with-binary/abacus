@@ -1,0 +1,139 @@
+import { Badge, Box, Center, Group, Stack, Text, ThemeIcon, Title } from "@mantine/core";
+import type { Icon } from "@tabler/icons-react";
+import { useId, type ReactNode } from "react";
+import { useEnvDetails, useTags } from "../hooks";
+import { autoTagColor, readableText } from "../util";
+
+/** Abacus mark: three rods with beads, on the brand gradient. */
+export function Logo({ size = 32 }: { size?: number }) {
+  // unique id per instance: a gradient defined inside a display:none copy would otherwise break every other copy
+  const gid = `abg-${useId().replace(/:/g, "")}`;
+  return (
+    <svg width={size} height={size} viewBox="0 0 32 32" aria-hidden>
+      <defs>
+        <linearGradient id={gid} x1="0" y1="0" x2="1" y2="1">
+          <stop offset="0" stopColor="#6f58f0" />
+          <stop offset="0.55" stopColor="#9a5cf5" />
+          <stop offset="1" stopColor="#c158e6" />
+        </linearGradient>
+      </defs>
+      <rect width="32" height="32" rx="9" fill={`url(#${gid})`} />
+      <g stroke="#fff" strokeOpacity=".55" strokeWidth="1.4" strokeLinecap="round">
+        <line x1="6" y1="10" x2="26" y2="10" />
+        <line x1="6" y1="16" x2="26" y2="16" />
+        <line x1="6" y1="22" x2="26" y2="22" />
+      </g>
+      <g fill="#fff">
+        <circle cx="10" cy="10" r="2.6" />
+        <circle cx="16" cy="10" r="2.6" />
+        <circle cx="21" cy="16" r="2.6" />
+        <circle cx="12" cy="22" r="2.6" />
+        <circle cx="22" cy="22" r="2.6" />
+      </g>
+    </svg>
+  );
+}
+
+export function Brand({ size = 30 }: { size?: number }) {
+  return (
+    <Group gap={10} wrap="nowrap">
+      <Logo size={size} />
+      <Text fw={800} size="lg" style={{ letterSpacing: "-0.02em" }}>
+        abacus
+      </Text>
+    </Group>
+  );
+}
+
+/** Consistent page title block with optional breadcrumb and actions. */
+export function PageHeader({ title, description, actions, crumb }: { title: ReactNode; description?: ReactNode; actions?: ReactNode; crumb?: ReactNode }) {
+  return (
+    <Group justify="space-between" align="flex-end" wrap="wrap" gap="md">
+      <Stack gap={2}>
+        {crumb && (
+          <Text size="xs" c="dimmed" fw={500}>
+            {crumb}
+          </Text>
+        )}
+        <Title order={2} style={{ letterSpacing: "-0.02em" }}>
+          {title}
+        </Title>
+        {description && (
+          <Text size="sm" c="dimmed" maw={640}>
+            {description}
+          </Text>
+        )}
+      </Stack>
+      {actions && <Group gap="sm">{actions}</Group>}
+    </Group>
+  );
+}
+
+/** Friendly "nothing here" with an optional next step. */
+export function EmptyState({ icon: I, title, text, action }: { icon: Icon; title: string; text?: ReactNode; action?: ReactNode }) {
+  return (
+    <Center py={48}>
+      <Stack align="center" gap="xs" maw={380} ta="center">
+        <ThemeIcon size={54} radius="xl" variant="light" color="brand">
+          <I size={28} stroke={1.5} />
+        </ThemeIcon>
+        <Text fw={700} size="lg" mt={4}>
+          {title}
+        </Text>
+        {text && (
+          <Text size="sm" c="dimmed">
+            {text}
+          </Text>
+        )}
+        {action && <Box mt="xs">{action}</Box>}
+      </Stack>
+    </Center>
+  );
+}
+
+const envPalette = ["teal", "blue", "yellow", "orange", "grape", "cyan", "pink"];
+/** Automatic colour for an environment name; prod is always red so it looks dangerous. */
+export function autoEnvColor(name: string) {
+  const n = name.toLowerCase();
+  if (/^(prod|production|live)$/.test(n)) return "red";
+  if (/^(dev|development|local)$/.test(n)) return "teal";
+  if (/^(uat|stage|staging|qa|test)$/.test(n)) return "yellow";
+  let h = 0;
+  for (const c of n) h = (h * 31 + c.charCodeAt(0)) >>> 0;
+  return envPalette[h % envPalette.length];
+}
+
+/** Colour for an environment: the one an admin picked, else the automatic one. Works as a Mantine `color` prop. */
+export function useEnvColor() {
+  const { data } = useEnvDetails();
+  return (name: string) => data?.find((e) => e.name === name)?.color || autoEnvColor(name);
+}
+
+/** CSS colour for a Mantine colour name or a hex string. */
+export const cssColor = (c: string) => (c.startsWith("#") ? c : `var(--mantine-color-${c}-5)`);
+
+/** A tag chip: its own colour as background, with black or white text, whichever reads better. */
+export function TagBadge({ name, size = "sm" }: { name: string; size?: string }) {
+  const bg = useTags().data?.find((t) => t.name === name)?.color || autoTagColor(name);
+  return (
+    <Badge size={size} tt="none" variant="filled" style={{ background: bg, color: readableText(bg) }}>
+      {name}
+    </Badge>
+  );
+}
+
+export function EnvDot({ name, size = 8 }: { name: string; size?: number }) {
+  const color = useEnvColor()(name);
+  return <span style={{ display: "inline-block", width: size, height: size, borderRadius: "50%", background: cssColor(color), flex: "none" }} />;
+}
+
+/** "5 minutes ago" style time, falling back to a date for old entries. */
+export function ago(iso?: string | null) {
+  if (!iso) return "";
+  const s = Math.round((Date.now() - new Date(iso).getTime()) / 1000);
+  if (s < 45) return "just now";
+  if (s >= 7 * 86400) return new Date(iso).toLocaleDateString();
+  const [div, name] = s < 3600 ? [60, "minute"] : s < 86400 ? [3600, "hour"] : [86400, "day"];
+  const n = Math.max(1, Math.round(s / (div as number)));
+  return `${n} ${name}${n > 1 ? "s" : ""} ago`;
+}

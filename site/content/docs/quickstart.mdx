@@ -1,0 +1,94 @@
+---
+title: Quickstart
+description: Run abacus locally, log in, create a flag and evaluate it with curl.
+---
+
+This walkthrough takes you from an empty checkout to a flag that returns a sticky 50/50 split. It uses `curl` and `jq` against a local libSQL file; the dashboard does the same things with forms.
+
+## 1. Create the database and start the server
+
+abacus never runs DDL itself. You apply `init.sql` and then every file in `migrations/`, in filename order, with any SQLite-compatible client:
+
+```bash
+sqlite3 abacus.db < init.sql
+for f in migrations/*.sql; do sqlite3 abacus.db < "$f"; done
+ABACUS_DATABASE_URL=abacus.db cargo run
+```
+
+The server listens on `0.0.0.0:8080` by default (see [configuration](/docs/configuration/)). If the build fails on an external volume, see the [`CARGO_TARGET_DIR` note](/docs/deployment/#building-on-an-external-volume).
+
+```bash
+API=http://localhost:8080
+curl $API/healthz   # ok
+```
+
+## 2. Log in as the super admin and change the password
+
+Migration `0001` seeds a [super admin](/docs/users-and-roles/#super-admin) named `admin` with the password `admin`. Until that password is changed, every endpoint except the account ones answers `403 password change required before using the API`.
+
+```bash
+TOKEN=$(curl -s $API/v1/auth/login -H 'content-type: application/json' \
+  -d '{"username":"admin","password":"admin"}' | jq -r .token)
+
+curl -s -X POST $API/v1/me/password -H "Authorization: Bearer $TOKEN" -H 'content-type: application/json' \
+  -d '{"current_password":"admin","new_password":"choose-a-long-password"}'
+```
+
+<Callout type="warn">
+Anyone who can reach the server can log in as `admin` / `admin` until you do this. There is no login rate limiting yet, see [limitations](/docs/limitations/).
+</Callout>
+Changing the password drops your other sessions and keeps the current one valid. See [authentication](/docs/authentication/) for the password rules and passkeys.
+
+## 3. Create environments
+
+Only [admins](/docs/users-and-roles/) create environments and namespaces. The `default` namespace already exists; no environments do.
+
+```bash
+H=(-H "Authorization: Bearer $TOKEN" -H 'content-type: application/json')
+for e in dev prod; do curl -s -X POST $API/v1/environments "${H[@]}" -d "{\"name\":\"$e\"}"; done
+```
+
+## 4. Create a flag
+
+```bash
+curl -s -X POST $API/v1/namespaces/default/flags "${H[@]}" \
+  -d '{"key":"new-checkout","kind":"boolean","description":"new checkout flow"}'
+```
+
+A boolean [flag](/docs/flags/) always has the variants `true` and `false`. A flag on its own does nothing; it needs a [config](/docs/concepts/#environment-configs) per environment.
+
+## 5. Configure it for dev
+
+```bash
+curl -s -X PUT $API/v1/namespaces/default/flags/new-checkout/envs/dev "${H[@]}" -d '{
+  "if_version": 0,
+  "config": {
+    "strategy": { "type": "percentage",
+      "buckets": [ {"variant":"true","weight":50}, {"variant":"false","weight":50} ] }
+  }
+}'
+# {"version":1}
+```
+
+`if_version: 0` means "create only", so this fails with `409` if a config already exists. The [percentage strategy](/docs/strategies/percentage/) puts each user id in one of the buckets.
+
+## 6. Evaluate
+
+```bash
+curl -s -X POST $API/v1/evaluate "${H[@]}" \
+  -d '{"environment":"dev","flag":"new-checkout","subject_id":"user-42","event_id":"req-1"}'
+```
+
+```json
+{"environment":"dev","event_id":"req-1","flag":"new-checkout","namespace":"default",
+ "reason":"percentage","value":true,"variant":"true","version":1}
+```
+
+Run it again with the same `subject_id` and you get the same variant; change the id and roughly half of the ids get `false`. The `event_id` is echoed back and written to the server log. See [evaluation](/docs/evaluation/) for every field.
+
+## 7. Next steps
+
+- Turn the 50% into a gradual rollout: [phased strategy](/docs/strategies/phased/).
+- Copy the dev config to prod: [promotion](/docs/promotion/), optionally gated by [approvals](/docs/approvals/).
+- Create a read-only [API key](/docs/api-keys/) for the service that will call `/v1/evaluate`, instead of using your session token.
+- Browse the interactive API reference in the dashboard; the [introduction](/docs/) links to it.

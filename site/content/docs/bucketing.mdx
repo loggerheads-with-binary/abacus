@@ -1,0 +1,55 @@
+---
+title: How bucketing works
+description: The hash, cumulative ranges, stickiness, salt and stability rules behind percentage, phased and rotation strategies.
+---
+
+Bucketing turns a subject id into a variant without storing any assignment. Everything is a pure function of the salt, the subject id and the weights, so any server instance gives the same answer and nothing needs to be synchronised.
+
+## Hashing
+
+For a `subject_id`, abacus computes the SHA-256 of `salt:subject_id`, takes the first 8 bytes as an unsigned integer, drops the low 11 bits and divides by 2^53. That gives a number in [0, 1) which is multiplied by 100 to get a **point** between 0 and 100. The point is uniformly distributed, so a bucket of weight 20 receives about 20% of ids.
+
+The [salt](/docs/glossary/#salt) defaults to `<namespace>/<flag>`, so two flags never share bucket boundaries by accident. In the [percentage](/docs/strategies/percentage/) and [phased](/docs/strategies/phased/) strategies the point is used as described next.
+
+## Cumulative ranges
+
+Buckets are laid end to end in the order they are listed. With weights 50, 30, 20, the first variant owns points 0 to 50, the second 50 to 80 and the third 80 to 100. The subject receives the variant whose range contains its point.
+
+If rounding leaves a point past the end, the last variant that has a positive weight is used.
+
+## Stickiness
+
+[Percentage](/docs/strategies/percentage/) and [phased](/docs/strategies/phased/) strategies take `stickiness`:
+
+- `id` (default): use the point computed from the subject id. The same id always gets the same variant while the config is unchanged.
+- `random`: use a fresh random point on every call. No `subject_id` is needed and nothing is consistent.
+
+Stickiness here is a property of the maths, not of storage. There is no table of assignments, so changing the config changes who is where, as the next sections describe.
+
+## Salt
+
+The salt is part of the hash input. Changing it gives every subject a new point, which reshuffles all assignments at once. That is useful to restart an experiment with a fresh population and a mistake if you only meant to adjust a rollout. Promotion copies the salt, so the same id lands in the same bucket across environments, as long as the weights match.
+
+## Stability when weights change
+
+A subject keeps its variant for as long as that variant's range still contains its point. Therefore:
+
+- **Growing the first variant** (0 to w) extends its range to the right: nobody inside leaves.
+- **Growing the last variant** extends its range to the left: nobody inside leaves.
+- A variant in the middle shifts if any variant before it changes size, even when its own weight is unchanged.
+- **Shrinking** a variant removes the part of its range that is cut off. Only subjects in that part move, and they move into the neighbouring variant.
+
+So for a rollout of one new variant against a default, either order of the two is stable. With three or more variants, put the ones whose weights will change at the ends. The [phased strategy](/docs/strategies/phased/) relies on this, and a `linear` ramp is just a sequence of such small changes.
+
+<Callout type="info">
+The sticky guarantee covers the same salt and an unchanged variant order. Reordering the buckets, or changing the salt, can move anyone.
+</Callout>
+## Rotation order
+
+[Rotation](/docs/strategies/rotation/) does not use ranges. For each variant it hashes `salt:subject_id:variant` to a number `u` in (0, 1) and computes `u^(1/weight)`; sorting by that key (largest first) gives the subject's own order. This is a weighted random shuffle: the chance that a variant comes first is proportional to its weight, and the whole order is repeatable for the same subject, salt and weights.
+
+For what happens after the last variant of the order, see [`after`](/docs/strategies/rotation/#after-the-list).
+
+## What is not stored
+
+Because there are no stored assignments, abacus cannot promise that a user keeps a variant after the weights, order or salt change. If you need that guarantee, see the notes on persisted assignments in [limitations](/docs/limitations/).

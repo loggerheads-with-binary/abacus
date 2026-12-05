@@ -1,0 +1,30 @@
+---
+title: Introduction
+description: What abacus is, how it is put together, and where to start.
+---
+
+abacus is a self-hosted service for feature flags and A/B tests. A service asks it which [variant](/docs/glossary/#variant) of a [flag](/docs/glossary/#flag) a given user should see, and abacus answers from the configuration you manage per [environment](/docs/glossary/#environment).
+
+A boolean feature flag is simply an experiment with two variants, `true` and `false`. A/B/n tests are the same thing with your own variants, so there is one model, one set of [strategies](/docs/strategies/) and one evaluation call for both.
+
+## What it does
+
+- **Bucketing strategies.** Fixed percentages ([percentage](/docs/strategies/percentage/)), percentages that change over time ([phased](/docs/strategies/phased/)), a per-user walk through the variants across attempts ([rotation](/docs/strategies/rotation/)), timed switches ([scheduled](/docs/strategies/scheduled/)) and a constant ([static](/docs/strategies/static/)). Assignment is a hash of the subject id, so it is [sticky](/docs/bucketing/#stickiness) without storing anything.
+- **Environments and namespaces.** The same flag has an independent [config](/docs/concepts/#environment-configs) in each environment. Configs are [promoted](/docs/promotion/) between environments, optionally through an [approval](/docs/approvals/).
+- **Access control.** [Users](/docs/users-and-roles/) with namespace and environment scopes sign in with a [password or passkeys](/docs/authentication/) and can mint [API keys](/docs/api-keys/) for services.
+- **Audit trail.** Every change is recorded in the [audit log](/docs/audit-log/).
+
+## How it is put together
+
+A single Rust binary (axum) exposes a JSON HTTP API and stores everything in [libSQL](/docs/deployment/#database). The React dashboard and this documentation site are separate static front ends that talk to it. The schema is applied by you, not by the binary: see [deployment](/docs/deployment/).
+
+The dashboard lives wherever you deploy it (`http://localhost:5173` in the default setup). The [API reference](/docs/api-overview/) documents every endpoint, with request and response schemas, code samples in several languages and a try-it console.
+
+## Where to go next
+
+1. [Quickstart](/docs/quickstart/): run abacus and evaluate your first flag in a few minutes.
+2. [Core concepts](/docs/concepts/): namespaces, environments, flags, configs and identifiers.
+3. [Strategies](/docs/strategies/): pick the right way to split traffic.
+4. [Evaluation](/docs/evaluation/): the one call your services make.
+5. [Recipes](/docs/recipes/): common setups, such as a 25% to 50% to 100% rollout.
+6. [Limitations and roadmap](/docs/limitations/): what iteration 1 deliberately does not do.

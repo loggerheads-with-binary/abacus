@@ -1,0 +1,54 @@
+---
+title: API keys
+description: Creating scoped keys for services, what they inherit from their creator, and what they cannot do.
+---
+
+API keys are how services talk to abacus, mainly to [evaluate flags](/docs/evaluation/). A logged-in user creates them, and a key can never do more than the user who made it.
+
+## Creating a key
+
+```bash
+curl -s -X POST $API/v1/keys -H "Authorization: Bearer $SESSION" -H 'content-type: application/json' \
+  -d '{"name":"checkout-service","namespaces":["default"],"environments":["prod"],"write":false}'
+```
+
+```json
+{ "id": "…", "name": "checkout-service", "token": "abk_…", "permissions": { "…": "…" } }
+```
+
+| Field | Meaning |
+|---|---|
+| `name` | 1 to 64 characters. Shown in lists and in the [audit log](/docs/audit-log/) as `key:<name>`. |
+| `namespaces` | Required, not empty. Names, or `["*"]` if you have all. |
+| `environments` | Optional; defaults to **your own** environment list. |
+| `write` | `false` (default) for read and evaluate only; `true` to also create flags, edit configs and promote. |
+
+**The token is shown once.** Only its SHA-256 hash is stored, so a lost key cannot be recovered, only replaced. Tokens start with `abk_`.
+
+## Limits inherited from the creator
+
+The key's permissions must be less than or equal to yours (the [same rule as adding users](/docs/users-and-roles/#adding-users)): a namespace or environment you lack, `*` without having `*`, or `write` without having it returns `403 an API key cannot have more access than you do`.
+
+A key also **inherits your `approval_envs`**. If you need [approval](/docs/approvals/) for `prod`, so does the key: it cannot write to `prod` directly, and its promotions into `prod` become pending requests. Such a request cannot be approved by the user who minted the key.
+
+## Using a key
+
+Send `Authorization: Bearer abk_…` (or `X-API-Key: abk_…`). A service that only evaluates flags needs a read-only key scoped to the one namespace and environment it serves.
+
+## What keys cannot do
+
+Anything that needs a person is refused with `403 this action needs a logged-in user, not an API key`: creating keys, adding or deleting users, approving, rejecting or listing users, and the account endpoints. A key with `write` may create flags, edit configs and request promotions, within its scope.
+
+## Listing and revoking
+
+- `GET /v1/keys` lists the keys you created (admins see all). Each entry shows the id, name, role (`read` or `write`), scope, `approval_envs`, `revoked` and the creator's username, never the token.
+- `DELETE /v1/keys/{id}` revokes a key: its creator or any admin may do it. A revoked key immediately gets `401`. Revocation is permanent and the row stays for the history.
+- **Deleting a user revokes every key they created.**
+
+Keys have no expiry date; revoke them when a service is retired. Creating and revoking are recorded as `key.create` and `key.revoke`.
+
+## Keys inserted by hand
+
+Rows can also be inserted directly into the `api_keys` table (with the SHA-256 of a token you chose); `init.sql` has an example. They have no creator, and their role can be `read`, `write` or `admin`, where `admin` additionally lets the key create namespaces and environments and read the global audit log. This is for bootstrapping; day-to-day keys should be created by users.
+
+Schemas for the key endpoints, with a try-it console, are in the [API reference](/docs/api-overview/).

@@ -1,0 +1,98 @@
+---
+title: Deployment
+description: Running abacus in production - the libSQL database and its schema, origins and TLS, backups and a build gotcha on external volumes.
+---
+
+abacus is one Rust binary plus a libSQL database. The dashboard and this documentation are static sites that you host anywhere. This page covers what you need to run it for real; [configuration](/docs/configuration/) lists every setting.
+
+## Database
+
+abacus uses libSQL through the `libsql` crate, in one of two modes chosen by `ABACUS_DATABASE_URL`:
+
+- **Local file** (`abacus.db`, any path that does not look like a URL): an embedded SQLite-compatible database. Simplest, and fine for one instance.
+- **Remote** (`libsql://…`, `https://…`, `http://…`): a Turso database or an sqld server. Set `ABACUS_DATABASE_TOKEN` to its auth token. Use this when several instances share one database.
+
+A connection is opened per request. For local files abacus sets a 5 second busy timeout and enables foreign keys on each connection (best effort, as remote servers may manage those settings themselves). It does not change the journal mode; if you want WAL for a local file, run `PRAGMA journal_mode = WAL;` once yourself.
+
+## Applying the schema
+
+**abacus never creates or changes tables.** You apply the schema with the tool of your choice (`sqlite3`, the Turso CLI, your migration runner):
+
+1. `init.sql`: the initial schema. It also inserts the `default` namespace.
+2. Every file in `migrations/`, in filename order. At the time of writing there is `0001_users_rbac.sql`, which adds users, sessions, passkeys, approvals and the seeded [super admin](/docs/users-and-roles/#super-admin).
+
+```bash
+sqlite3 abacus.db < init.sql
+for f in migrations/*.sql; do sqlite3 abacus.db < "$f"; done
+```
+
+Apply each file once: `0001` uses `ALTER TABLE … ADD COLUMN`, which cannot be repeated, so let your migration tool track what has run. New schema changes are added as new numbered files and never edit old ones.
+
+<Callout type="error">
+`0001` seeds `admin` / `admin`. Change that password immediately after the first start, before the server is reachable by anyone else. See the [quickstart](/docs/quickstart/#2-log-in-as-the-super-admin-and-change-the-password).
+</Callout>
+## Origins and TLS
+
+abacus speaks plain HTTP. Put it behind a reverse proxy that terminates TLS, and:
+
+- Serve the dashboard over HTTPS. Browsers only allow [passkeys](/docs/authentication/#passkeys) on a secure context (and `localhost`).
+- Set `ABACUS_RP_ORIGIN` to the dashboard's exact public origin, for example `https://flags.example.com`, and `ABACUS_RP_ID` to its domain if the default (the origin's host) is not what you want. This also sets the single allowed CORS origin.
+- The dashboard reaches the API at `ABACUS_PUBLIC_API_URL` (set at container start, not at build time). If the API is on another origin, CORS allows the one above plus any in `ABACUS_CORS_ORIGINS`.
+- Forward the `Authorization` header unchanged.
+
+There is no built-in rate limiting or request-size limit, so apply them at the proxy, in particular to `POST /v1/auth/login`. See [limitations](/docs/limitations/).
+
+## Dashboard and API on separate hosts
+
+The dashboard takes its API address at runtime from `/config.json` (`ABACUS_PUBLIC_API_URL`, written when the container starts), so one image works on any host. Set `ABACUS_RP_ORIGIN` on the API to the dashboard URL users open: passkeys are bound to that origin, and CORS allows only it. On Cloud Run, both services read `PORT` from the environment.
+
+## The documentation site
+
+This site is a static export (`site/`, built with Fumadocs and Next.js): plain files in `out/` that any static host can serve. Two values are baked in at build time when you build it yourself, because there is no server to read them from. The published `abacus-docs` image instead builds with placeholders and swaps in `ABACUS_PUBLIC_API_URL` and `ABACUS_PUBLIC_APP_URL` (plus a `/config.json` with both) each time the container starts:
+
+| Build variable | Default | Used for |
+|---|---|---|
+| `NEXT_PUBLIC_API_URL` | `http://localhost:8080` | The server in the [API reference](/docs/api-overview/): code samples and the playground call it. |
+| `NEXT_PUBLIC_APP_URL` | `http://localhost:5173` | The "Dashboard" link in the header. |
+
+```bash
+cd site
+NEXT_PUBLIC_API_URL=https://api.example.com NEXT_PUBLIC_APP_URL=https://flags.example.com npm run build
+# the site is now in site/out
+```
+
+The API reference is generated from `openapi.yaml` on every build, so rebuild the site when the API changes. For the playground to work, add this site's origin to `ABACUS_CORS_ORIGINS` on the API.
+
+## Running more than one instance
+
+Instances share no memory. Sessions, passkey challenge state and everything else live in the database, so you can run several behind a load balancer, provided they use a remote libSQL database. Do not point several instances at the same local file over a network filesystem.
+
+## Lost super admin password
+
+Run [break-glass](/docs/users-and-roles/#break-glass-lost-super-admin-password) where the database lives. In Docker Compose, that is the `api` service:
+
+```bash
+docker compose run --rm api break-glass
+```
+
+It prints a new temporary password once and ends the super admin's sessions. Sign in with it and set your own password.
+
+## Backups
+
+All state, including users, keys (as hashes), passkeys and the audit log, is in the database. For a local file, take backups with `sqlite3 abacus.db ".backup backup.db"` rather than copying a live file. For Turso, use its backup and branching features. Restoring an old backup also restores old sessions and credentials, so rotate them if you restore after an incident.
+
+## Logs
+
+Logs are JSON on standard output. Every [evaluation](/docs/evaluation/#logging) logs its `event_id`, never the `subject_id`.
+
+## Building on an external volume
+
+Building abacus on an external or network volume (for example one mounted at `/Volumes/…` on macOS) can fail in the `libsql-ffi` build script with `cp: could not copy extended attributes … Operation not permitted`. Point cargo's target directory at the internal disk:
+
+```bash
+CARGO_TARGET_DIR=$HOME/.cache/abacus-target cargo build --release
+```
+
+## Health check
+
+`GET /healthz` returns `ok` with status 200 and needs no authentication. It runs `SELECT 1` against the database and answers 503 if that fails. Inside a container, `abacus healthcheck` does the same request against the container's own port and exits 0 or 1; the Compose files use it as the `api` healthcheck.

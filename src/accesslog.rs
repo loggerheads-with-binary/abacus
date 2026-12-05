@@ -1,0 +1,755 @@
+//! The access log: one row per successful evaluation, plus a way to browse it and to run read-only SQL over it.
+//!
+//! Writes never slow evaluation down: `Log::record` hands the row to a background task that inserts in batches
+//! (and drops rows, with a warning, if the queue ever fills up).
+//!
+//! Ad-hoc SQL is the sensitive part, so it is boxed in three ways, with nothing copied. (1) The query runs on the
+//! real table but behind a CTE named `access_log` that holds only the rows the caller may read (their scope, newest
+//! first, capped), so the name resolves to that slice. (2) Text that could reach the real table past the CTE
+//! (a schema-qualified name such as `main.access_log`) is rejected before it runs. (3) The connection is
+//! `query_only`, and an engine-level authorizer allows only SELECT, reads of that one table and a short list of
+//! functions; a watchdog interrupts slow queries.
+
+use crate::{
+    AppState,
+    api::R,
+    auth::*,
+    db,
+    error::AppError,
+};
+use axum::{
+    Json, Router,
+    extract::{Query, State},
+    http::HeaderMap,
+    routing::{get, post},
+};
+use chrono::{DateTime, SecondsFormat, Utc};
+use libsql::{AuthAction, AuthContext, Authorization, Connection, Database, TransactionBehavior, Value, params};
+use serde::Deserialize;
+use serde_json::{Value as Json_, json};
+use sha2::{Digest, Sha256};
+use std::{sync::Arc, sync::OnceLock, time::Duration};
+use tokio::sync::{Semaphore, mpsc};
+
+/// Newest matching rows a SQL query can see.
+const SCAN_CAP: i64 = 20_000;
+/// Rows a SQL query may return.
+const RESULT_CAP: usize = 1_000;
+const QUERY_TIMEOUT: Duration = Duration::from_secs(3);
+const MAX_SQL_LEN: usize = 4_000;
+
+pub fn routes() -> Router<AppState> {
+    Router::new()
+        .route("/v1/access-log", get(list))
+        .route("/v1/access-log/query", post(query))
+        .route("/v1/access-log/unknown-flags", get(unknown_flags))
+        .route("/v1/analytics", get(stats))
+}
+
+// ---------- recording ----------
+
+/// What to store of the caller-supplied `subject_id`, which may be personal data.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Subjects {
+    /// A sha256 prefix: equal subjects still match, but the id itself is not stored. The default.
+    Hash,
+    Plain,
+    Off,
+}
+
+impl Subjects {
+    pub fn from_env(v: &str) -> Self {
+        match v.trim().to_ascii_lowercase().as_str() {
+            "plain" | "raw" => Self::Plain,
+            "off" | "none" => Self::Off,
+            _ => Self::Hash,
+        }
+    }
+}
+
+pub struct Entry {
+    pub namespace: String,
+    pub flag: String,
+    pub env: String,
+    pub event_id: Option<String>,
+    pub subject: Option<String>,
+    pub attempt: Option<i64>,
+    pub variant: String,
+    pub value: String,
+    pub reason: String,
+    pub version: i64,
+    pub actor: String,
+    pub outcome: &'static str,
+    pub client: Client,
+}
+
+/// Who is calling, as far as the request says.
+#[derive(Clone, Default)]
+pub struct Client {
+    pub name: Option<String>,
+    pub ip: String,
+    pub tags: Vec<String>,
+}
+
+/// Caller-chosen label from the `X-Client-Name` header. Control characters are dropped and it is cut to 100 chars.
+pub fn client_name(h: &HeaderMap) -> Option<String> {
+    let v = h.get("x-client-name")?.to_str().ok()?;
+    let v: String = v.chars().filter(|c| !c.is_control()).take(100).collect();
+    let v = v.trim();
+    (!v.is_empty()).then(|| v.to_string())
+}
+
+/// The caller's address. With `ABACUS_TRUSTED_PROXY_HOPS=N` (N proxies we control sit in front) it is the Nth entry from the
+/// right of `X-Forwarded-For`, the one our own proxy appended; clients cannot forge that. Default 0: the socket peer.
+pub fn client_ip(h: &HeaderMap, peer: std::net::SocketAddr) -> String {
+    static HOPS: OnceLock<usize> = OnceLock::new();
+    let hops = *HOPS.get_or_init(|| std::env::var("ABACUS_TRUSTED_PROXY_HOPS").ok().and_then(|v| v.parse().ok()).unwrap_or(0));
+    if hops > 0 {
+        let xff = h.get("x-forwarded-for").and_then(|v| v.to_str().ok()).unwrap_or("");
+        let parts: Vec<&str> = xff.split(',').map(str::trim).collect();
+        if let Some(ip) = parts.len().checked_sub(hops).and_then(|i| parts.get(i)).and_then(|p| p.parse::<std::net::IpAddr>().ok()) {
+            return ip.to_string();
+        }
+    }
+    peer.ip().to_string()
+}
+
+/// Request tags: at most 5, each 1-32 chars of a-z 0-9 - _ (so they can be matched exactly in the JSON text).
+pub fn check_tags(tags: &[String]) -> Result<(), AppError> {
+    if tags.len() > 5 || tags.iter().any(|t| t.is_empty() || t.len() > 32 || !t.chars().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-' || c == '_')) {
+        return Err(bad("tags: at most 5, each 1-32 chars of a-z 0-9 - _"));
+    }
+    Ok(())
+}
+
+#[derive(Clone)]
+pub struct Log {
+    tx: mpsc::Sender<(String, Entry)>,
+    subjects: Subjects,
+}
+
+fn nullable(x: Option<&str>) -> Value {
+    x.map_or(Value::Null, |s| Value::Text(s.to_string()))
+}
+
+impl Log {
+    pub fn spawn(db: Arc<Database>, subjects: Subjects) -> Self {
+        let (tx, mut rx) = mpsc::channel::<(String, Entry)>(20_000);
+        tokio::spawn(async move {
+            while let Some(first) = rx.recv().await {
+                let mut batch = vec![first];
+                let drain = |rx: &mut mpsc::Receiver<(String, Entry)>, batch: &mut Vec<(String, Entry)>| {
+                    while batch.len() < 500 {
+                        match rx.try_recv() {
+                            Ok(e) => batch.push(e),
+                            Err(_) => break,
+                        }
+                    }
+                };
+                drain(&mut rx, &mut batch);
+                if batch.len() < 100 {
+                    tokio::time::sleep(Duration::from_millis(150)).await; // let a few more arrive: one transaction instead of many
+                    drain(&mut rx, &mut batch);
+                }
+                if let Err(e) = insert(&db, &batch).await {
+                    tracing::error!(error = ?e, rows = batch.len(), "could not write the access log; rows dropped");
+                }
+            }
+        });
+        Log { tx, subjects }
+    }
+
+    /// Fire and forget. The subject is hashed or dropped per `Subjects`.
+    pub fn record(&self, mut e: Entry) {
+        e.subject = match (self.subjects, e.subject.take()) {
+            (Subjects::Off, _) | (_, None) => None,
+            (Subjects::Plain, s) => s,
+            (Subjects::Hash, Some(s)) => Some(hash_subject(&s)),
+        };
+        let ts = Utc::now().to_rfc3339_opts(SecondsFormat::Millis, true);
+        if self.tx.try_send((ts, e)).is_err() {
+            tracing::warn!("access log queue is full; dropping a row");
+        }
+    }
+
+    /// The value to look up in `subject_id`, for a subject the user typed.
+    fn lookup_subject(&self, s: &str) -> String {
+        if self.subjects == Subjects::Hash { hash_subject(s) } else { s.to_string() }
+    }
+}
+
+fn hash_subject(s: &str) -> String {
+    hex::encode(&Sha256::digest(format!("abacus:subject:{s}").as_bytes())[..8])
+}
+
+async fn insert(db: &Database, batch: &[(String, Entry)]) -> Result<(), AppError> {
+    let c = db::connect(db).await?;
+    let tx = c.transaction_with_behavior(TransactionBehavior::Immediate).await?;
+    for (ts, e) in batch {
+        tx.execute(
+            "INSERT INTO access_log(ts, namespace, flag, env, event_id, subject_id, attempt, variant, value, reason, version, actor, outcome, key_name, client_name, ip, tags)
+             VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14,?15,?16,?17)",
+            params![
+                ts.as_str(),
+                e.namespace.as_str(),
+                e.flag.as_str(),
+                e.env.as_str(),
+                nullable(e.event_id.as_deref()),
+                nullable(e.subject.as_deref()),
+                e.attempt.map_or(Value::Null, Value::Integer),
+                e.variant.as_str(),
+                e.value.as_str(),
+                e.reason.as_str(),
+                e.version,
+                e.actor.as_str(),
+                e.outcome,
+                nullable(e.actor.strip_prefix("key:")),
+                nullable(e.client.name.as_deref()),
+                e.client.ip.as_str(),
+                serde_json::to_string(&e.client.tags)?
+            ],
+        )
+        .await?;
+    }
+    tx.commit().await?;
+    Ok(())
+}
+
+// ---------- scope ----------
+
+/// WHERE clause (and its parameters) limiting a read to what the caller may see and asked for.
+struct Scope {
+    sql: String,
+    args: Vec<Value>,
+}
+
+struct Filters<'a> {
+    namespace: &'a str,
+    flag: Option<&'a str>,
+    env: Option<&'a str>,
+    since: Option<&'a str>,
+    until: Option<&'a str>,
+}
+
+fn bad(m: &str) -> AppError {
+    AppError::BadRequest(m.into())
+}
+
+fn check_time(t: Option<&str>, what: &str) -> Result<(), AppError> {
+    match t {
+        Some(t) if DateTime::parse_from_rfc3339(t).is_err() => Err(AppError::BadRequest(format!("{what} must be an RFC 3339 time like 2026-12-03T09:30:00Z"))),
+        _ => Ok(()),
+    }
+}
+
+fn scope(p: &Principal, f: &Filters) -> Result<Scope, AppError> {
+    if !p.can_read(f.namespace, f.env) {
+        return Err(AppError::Forbidden);
+    }
+    check_time(f.since, "since")?;
+    check_time(f.until, "until")?;
+    let mut sql = String::from("namespace = ?");
+    let mut args = vec![Value::Text(f.namespace.into())];
+    let mut and = |clause: &str, v: Value| {
+        sql.push_str(" AND ");
+        sql.push_str(clause);
+        args.push(v);
+    };
+    if let Some(x) = f.flag {
+        and("flag = ?", Value::Text(x.into()));
+    }
+    if let Some(x) = f.env {
+        and("env = ?", Value::Text(x.into()));
+    }
+    if let Some(x) = f.since {
+        and("ts >= ?", Value::Text(normalize(x)));
+    }
+    if let Some(x) = f.until {
+        and("ts < ?", Value::Text(normalize(x)));
+    }
+    // without an environment filter, only environments the caller can read
+    if f.env.is_none() && !p.perms.environments.iter().any(|e| e == "*") {
+        if p.perms.environments.is_empty() {
+            sql.push_str(" AND 0");
+        } else {
+            sql.push_str(&format!(" AND env IN ({})", vec!["?"; p.perms.environments.len()].join(",")));
+            args.extend(p.perms.environments.iter().map(|e| Value::Text(e.clone())));
+        }
+    }
+    Ok(Scope { sql, args })
+}
+
+/// Same shape as stored timestamps (UTC, milliseconds, Z), so string comparison orders correctly.
+fn normalize(t: &str) -> String {
+    DateTime::parse_from_rfc3339(t).map_or_else(|_| t.to_string(), |d| d.with_timezone(&Utc).to_rfc3339_opts(SecondsFormat::Millis, true))
+}
+
+// ---------- browse ----------
+
+#[derive(Deserialize)]
+struct ListQ {
+    namespace: String,
+    flag: Option<String>,
+    env: Option<String>,
+    /// Contains-match.
+    event_id: Option<String>,
+    /// Exact subject as your service knows it; hashed here the way it was stored.
+    subject_id: Option<String>,
+    variant: Option<String>,
+    reason: Option<String>,
+    /// ok (default), unknown_flag, kind_mismatch or all.
+    outcome: Option<String>,
+    key_name: Option<String>,
+    client_name: Option<String>,
+    ip: Option<String>,
+    /// Only calls carrying this tag, e.g. test.
+    tag: Option<String>,
+    /// true = leave out calls tagged test.
+    exclude_test: Option<bool>,
+    since: Option<String>,
+    until: Option<String>,
+    sort: Option<String>,
+    order: Option<String>,
+    limit: Option<i64>,
+    offset: Option<i64>,
+}
+
+const COLS: &str = "id, ts, namespace, flag, env, event_id, subject_id, attempt, variant, value, reason, version, actor, outcome, key_name, client_name, ip, tags";
+
+fn row_json(r: &libsql::Row) -> Result<Json_, AppError> {
+    Ok(json!({
+        "id": r.get::<i64>(0)?, "ts": db::s(r, 1)?, "namespace": db::s(r, 2)?, "flag": db::s(r, 3)?, "env": db::s(r, 4)?,
+        "event_id": db::opt(r, 5), "subject_id": db::opt(r, 6), "attempt": r.get::<Option<i64>>(7)?,
+        "variant": db::s(r, 8)?, "value": serde_json::from_str::<Json_>(&db::s(r, 9)?).unwrap_or(Json_::Null),
+        "reason": db::s(r, 10)?, "version": r.get::<i64>(11)?, "actor": db::s(r, 12)?,
+        "outcome": db::s(r, 13)?, "key_name": db::opt(r, 14), "client_name": db::opt(r, 15), "ip": db::opt(r, 16),
+        "tags": serde_json::from_str::<Json_>(&db::s(r, 17)?).unwrap_or(json!([])),
+    }))
+}
+
+async fn list(State(s): State<AppState>, h: HeaderMap, Query(q): Query<ListQ>) -> R {
+    let p = authenticate(&s, &h).await?;
+    let mut sc = scope(&p, &Filters { namespace: &q.namespace, flag: q.flag.as_deref(), env: q.env.as_deref(), since: q.since.as_deref(), until: q.until.as_deref() })?;
+    if let Some(e) = q.event_id.as_deref().filter(|e| !e.is_empty()) {
+        // % and _ in what the user typed are literal
+        sc.sql.push_str(" AND event_id LIKE ? ESCAPE '\\'");
+        sc.args.push(Value::Text(format!("%{}%", e.replace('\\', "\\\\").replace('%', "\\%").replace('_', "\\_"))));
+    }
+    if let Some(x) = q.subject_id.as_deref().filter(|e| !e.is_empty()) {
+        sc.sql.push_str(" AND subject_id = ?");
+        sc.args.push(Value::Text(s.access.lookup_subject(x)));
+    }
+    match q.outcome.as_deref().unwrap_or("ok") {
+        "all" => {}
+        o @ ("ok" | "unknown_flag" | "kind_mismatch") => {
+            sc.sql.push_str(" AND outcome = ?");
+            sc.args.push(Value::Text(o.into()));
+        }
+        _ => return Err(bad("outcome must be ok, unknown_flag, kind_mismatch or all")),
+    }
+    extra_filters(&mut sc, q.tag.as_deref(), q.exclude_test);
+    for (col, v) in [("variant", &q.variant), ("reason", &q.reason), ("key_name", &q.key_name), ("client_name", &q.client_name), ("ip", &q.ip)] {
+        if let Some(v) = v.as_deref().filter(|v| !v.is_empty()) {
+            sc.sql.push_str(&format!(" AND {col} = ?"));
+            sc.args.push(Value::Text(v.into()));
+        }
+    }
+    // sort is matched against a fixed list, never pasted into SQL
+    let col = match q.sort.as_deref().unwrap_or("ts") {
+        "ts" => "id",
+        c @ ("event_id" | "subject_id" | "variant" | "reason" | "env" | "version" | "actor" | "flag" | "attempt" | "key_name" | "client_name" | "ip") => c,
+        _ => return Err(bad("unknown sort column")),
+    };
+    let dir = match q.order.as_deref().unwrap_or("desc") {
+        "asc" => "ASC",
+        "desc" => "DESC",
+        _ => return Err(bad("order must be asc or desc")),
+    };
+    let limit = q.limit.unwrap_or(50).clamp(1, 500);
+    let offset = q.offset.unwrap_or(0).max(0);
+    let c = db::connect(&s.db).await?;
+    let mut rows = c.query(&format!("SELECT COUNT(*) FROM access_log WHERE {}", sc.sql), sc.args.clone()).await?;
+    let total = rows.next().await?.map_or(Ok(0), |r| r.get::<i64>(0))?;
+    drop(rows);
+    let mut args = sc.args;
+    args.push(Value::Integer(limit));
+    args.push(Value::Integer(offset));
+    let mut rows = c.query(&format!("SELECT {COLS} FROM access_log WHERE {} ORDER BY {col} {dir}, id DESC LIMIT ? OFFSET ?", sc.sql), args).await?;
+    let mut out = vec![];
+    while let Some(r) = rows.next().await? {
+        out.push(row_json(&r)?);
+    }
+    Ok(Json(json!({ "total": total, "rows": out })))
+}
+
+/// Tags are stored as a JSON array of plain tokens, so `"tag"` (with quotes) matches exactly one element.
+fn extra_filters(sc: &mut Scope, tag: Option<&str>, exclude_test: Option<bool>) {
+    if let Some(t) = tag.filter(|t| t.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_') && !t.is_empty()) {
+        sc.sql.push_str(" AND tags LIKE ?");
+        sc.args.push(Value::Text(format!("%\"{t}\"%")));
+    }
+    if exclude_test == Some(true) {
+        sc.sql.push_str(" AND tags NOT LIKE '%\"test\"%'");
+    }
+}
+
+// ---------- analytics ----------
+
+#[derive(Deserialize)]
+struct StatsQ {
+    namespace: String,
+    flag: Option<String>,
+    env: Option<String>,
+    since: Option<String>,
+    until: Option<String>,
+    /// hour or day (default day).
+    bucket: Option<String>,
+    exclude_test: Option<bool>,
+}
+
+/// `SELECT <expr> AS k, COUNT(*) ... GROUP BY k` over the scope; `expr` is always a literal from this file.
+async fn counts(c: &Connection, sc: &Scope, expr: &str, limit: i64) -> Result<Vec<Json_>, AppError> {
+    let mut args = sc.args.clone();
+    args.push(Value::Integer(limit));
+    let mut rows = c.query(&format!("SELECT {expr} AS k, COUNT(*) AS n FROM access_log WHERE {} GROUP BY k ORDER BY n DESC LIMIT ?", sc.sql), args).await?;
+    let mut out = vec![];
+    while let Some(r) = rows.next().await? {
+        out.push(json!({ "key": db::opt(&r, 0), "count": r.get::<i64>(1)? }));
+    }
+    Ok(out)
+}
+
+/// Evaluation analytics for a namespace (optionally one flag / environment): totals, a time series per variant,
+/// and breakdowns by variant, reason, flag, environment and caller. Only calls that were served (outcome ok).
+async fn stats(State(s): State<AppState>, h: HeaderMap, Query(q): Query<StatsQ>) -> R {
+    let p = authenticate(&s, &h).await?;
+    let mut sc = scope(&p, &Filters { namespace: &q.namespace, flag: q.flag.as_deref(), env: q.env.as_deref(), since: q.since.as_deref(), until: q.until.as_deref() })?;
+    sc.sql.push_str(" AND outcome = 'ok'");
+    extra_filters(&mut sc, None, q.exclude_test);
+    let bucket = match q.bucket.as_deref().unwrap_or("day") {
+        "hour" => "substr(ts, 1, 13) || ':00:00Z'",
+        "day" => "substr(ts, 1, 10)",
+        _ => return Err(bad("bucket must be hour or day")),
+    };
+    let c = db::connect(&s.db).await?;
+    let total = counts(&c, &sc, "'all'", 1).await?.first().map_or(0, |r| r["count"].as_i64().unwrap_or(0));
+    let mut rows = c.query(&format!("SELECT {bucket} AS t, variant, COUNT(*) FROM access_log WHERE {} GROUP BY t, variant ORDER BY t", sc.sql), sc.args.clone()).await?;
+    let mut series = vec![];
+    while let Some(r) = rows.next().await? {
+        series.push(json!({ "t": db::s(&r, 0)?, "variant": db::s(&r, 1)?, "count": r.get::<i64>(2)? }));
+    }
+    drop(rows);
+    Ok(Json(json!({
+        "total": total,
+        "series": series,
+        "by_variant": counts(&c, &sc, "variant", 50).await?,
+        "by_reason": counts(&c, &sc, "reason", 50).await?,
+        "by_flag": counts(&c, &sc, "flag", 20).await?,
+        "by_env": counts(&c, &sc, "env", 50).await?,
+        "by_key": counts(&c, &sc, "key_name", 20).await?,
+        "by_client": counts(&c, &sc, "COALESCE(key_name, actor) || ' / ' || COALESCE(client_name, '(no client name)')", 20).await?,
+    })))
+}
+
+// ---------- unknown flags ----------
+
+#[derive(Deserialize)]
+struct UnknownQ {
+    namespace: String,
+    env: Option<String>,
+    since: Option<String>,
+    until: Option<String>,
+}
+
+/// Authorized callers asking for flags that do not exist, grouped by flag name and caller: the dead references in
+/// your services. Newest first.
+async fn unknown_flags(State(s): State<AppState>, h: HeaderMap, Query(q): Query<UnknownQ>) -> R {
+    let p = authenticate(&s, &h).await?;
+    let mut sc = scope(&p, &Filters { namespace: &q.namespace, flag: None, env: q.env.as_deref(), since: q.since.as_deref(), until: q.until.as_deref() })?;
+    sc.sql.push_str(" AND outcome = 'unknown_flag'");
+    let c = db::connect(&s.db).await?;
+    let mut rows = c
+        .query(
+            &format!(
+                "SELECT flag, env, COALESCE(key_name, actor), client_name, COUNT(*), MIN(ts), MAX(ts), group_concat(DISTINCT ip), MAX(tags LIKE '%\"test\"%')
+                 FROM access_log WHERE {} GROUP BY flag, env, COALESCE(key_name, actor), client_name ORDER BY MAX(id) DESC LIMIT 500",
+                sc.sql
+            ),
+            sc.args,
+        )
+        .await?;
+    let mut out = vec![];
+    while let Some(r) = rows.next().await? {
+        out.push(json!({
+            "flag": db::s(&r, 0)?, "env": db::s(&r, 1)?, "key_name": db::s(&r, 2)?, "client_name": db::opt(&r, 3), "count": r.get::<i64>(4)?,
+            "first_seen": db::s(&r, 5)?, "last_seen": db::s(&r, 6)?, "ips": db::opt(&r, 7), "test": r.get::<i64>(8)? != 0,
+        }));
+    }
+    Ok(Json(json!(out)))
+}
+
+// ---------- SQL ----------
+
+#[derive(Deserialize)]
+struct QueryBody {
+    namespace: String,
+    flag: Option<String>,
+    env: Option<String>,
+    since: Option<String>,
+    until: Option<String>,
+    sql: String,
+}
+
+/// Functions a query may call. Anything else (load_extension, zeroblob, randomblob, printf, fts3_tokenizer, ...) is denied.
+const FUNCTIONS: &[&str] = &[
+    "count", "sum", "avg", "min", "max", "total", "group_concat", "abs", "round", "length", "lower", "upper", "substr", "substring", "instr", "replace",
+    "trim", "ltrim", "rtrim", "coalesce", "ifnull", "nullif", "iif", "typeof", "like", "glob", "date", "time", "datetime", "julianday", "strftime",
+    "unixepoch", "json_extract", "json_array_length", "json_type", "row_number", "rank", "dense_rank", "percent_rank", "cume_dist", "ntile", "lag",
+    "lead", "first_value", "last_value", "nth_value",
+];
+
+fn authorize(ctx: &AuthContext) -> Authorization {
+    match ctx.action {
+        AuthAction::Select => Authorization::Allow,
+        AuthAction::Read { table_name, .. } if table_name == "access_log" => Authorization::Allow,
+        AuthAction::Function { function_name } if FUNCTIONS.contains(&function_name.to_ascii_lowercase().as_str()) => Authorization::Allow,
+        _ => Authorization::Deny, // writes, PRAGMA, ATTACH, recursive CTEs, other tables, ...
+    }
+}
+
+fn limit_slots() -> &'static Semaphore {
+    static S: OnceLock<Semaphore> = OnceLock::new();
+    S.get_or_init(|| Semaphore::new(4))
+}
+
+/// `sql` with the scoped CTE in front. A leading WITH of the user's is joined to ours, so their CTEs still work.
+fn scoped_sql(scope: &str, sql: &str) -> Result<String, AppError> {
+    // Anything naming the schema could address the real table, bypassing the CTE. (Also rejects a literal 'main'.)
+    if sql.to_ascii_lowercase().split(|c: char| !(c.is_alphanumeric() || c == '_')).any(|w| w == "main") {
+        return Err(bad("not allowed: the word main (a schema name) cannot appear in a query"));
+    }
+    let head = format!("WITH access_log AS (SELECT * FROM main.access_log WHERE {scope} ORDER BY id DESC LIMIT {SCAN_CAP})");
+    let user_with = sql.get(..4).filter(|w| w.eq_ignore_ascii_case("with")).and_then(|_| sql[4..].chars().next()).is_some_and(char::is_whitespace);
+    Ok(if user_with { format!("{head}, {}", &sql[4..]) } else { format!("{head} {sql}") })
+}
+
+/// Runs `sql` over the caller's slice of the log on `c`. Returns (columns, rows, more_rows_than_cap).
+async fn run_scoped(c: Connection, sc: Scope, sql: &str) -> Result<(Vec<String>, Vec<Vec<Json_>>, bool), AppError> {
+    let full = scoped_sql(&sc.sql, sql)?;
+    c.execute("PRAGMA query_only = ON", ()).await.ok(); // belt and braces; the authorizer is the real wall
+    // fails closed: a remote connection cannot host the authorizer, so it gets no SQL box rather than an unguarded one
+    c.authorizer(Some(Arc::new(authorize))).map_err(|_| bad("the SQL box needs a local libSQL database file; it is unavailable on a remote database"))?;
+    // A plain thread, not a task: the query blocks its own thread, so the watchdog must not depend on the executor.
+    let (done, waiting) = std::sync::mpsc::channel::<()>();
+    {
+        let c = c.clone();
+        std::thread::spawn(move || {
+            if matches!(waiting.recv_timeout(QUERY_TIMEOUT), Err(std::sync::mpsc::RecvTimeoutError::Timeout)) {
+                let _ = c.interrupt();
+            }
+        });
+    }
+    let result = async {
+        let mut rs = c.query(&full, sc.args).await?;
+        let cols: Vec<String> = (0..rs.column_count()).map(|i| rs.column_name(i).unwrap_or("").to_string()).collect();
+        let mut out = vec![];
+        let mut more = false;
+        while let Some(r) = rs.next().await? {
+            if out.len() == RESULT_CAP {
+                more = true;
+                break;
+            }
+            out.push(
+                (0..cols.len() as i32)
+                    .map(|i| match r.get_value(i) {
+                        Ok(Value::Integer(n)) => json!(n),
+                        Ok(Value::Real(f)) => json!(f),
+                        Ok(Value::Text(t)) => json!(t),
+                        Ok(Value::Blob(b)) => json!(format!("<{} bytes>", b.len())),
+                        _ => Json_::Null,
+                    })
+                    .collect(),
+            );
+        }
+        Ok::<_, libsql::Error>((cols, out, more))
+    }
+    .await;
+    drop(done); // tells the watchdog the query finished
+    result.map_err(|e| {
+        let m = e.to_string();
+        if m.contains("interrupt") {
+            AppError::BadRequest(format!("the query ran longer than {}s and was stopped", QUERY_TIMEOUT.as_secs()))
+        } else if m.contains("not authorized") || m.contains("prohibited") {
+            AppError::BadRequest("not allowed: only SELECT over the access_log table, with plain functions, is permitted".into())
+        } else {
+            AppError::BadRequest(format!("SQL error: {}", m.trim_start_matches("SQLite failure: ").trim_matches('`')))
+        }
+    })
+}
+
+async fn query(State(s): State<AppState>, h: HeaderMap, Json(b): Json<QueryBody>) -> R {
+    let p = authenticate(&s, &h).await?;
+    let sql = b.sql.trim().trim_end_matches(';').trim();
+    if sql.is_empty() {
+        return Err(bad("write a query"));
+    }
+    if sql.len() > MAX_SQL_LEN {
+        return Err(bad("query is too long"));
+    }
+    if sql.contains(';') {
+        return Err(bad("one statement at a time"));
+    }
+    let sc = scope(&p, &Filters { namespace: &b.namespace, flag: b.flag.as_deref(), env: b.env.as_deref(), since: b.since.as_deref(), until: b.until.as_deref() })?;
+    scoped_sql(&sc.sql, sql)?; // reject early, before taking a slot
+
+    // how many rows the query can see (stops counting one past the cap, which tells us the window cut something off)
+    let c = db::connect(&s.db).await?;
+    let mut args = sc.args.clone();
+    args.push(Value::Integer(SCAN_CAP + 1));
+    let mut rs = c.query(&format!("SELECT COUNT(*) FROM (SELECT 1 FROM access_log WHERE {} LIMIT ?)", sc.sql), args).await?;
+    let seen = rs.next().await?.map_or(Ok(0), |r| r.get::<i64>(0))?;
+    drop(rs);
+
+    let _slot = limit_slots().acquire().await.map_err(|_| AppError::Internal("query slots closed".into()))?;
+    let sql = sql.to_string();
+    let c = db::connect(&s.db).await?; // its own connection: the authorizer must not outlive this query
+    // SQLite runs synchronously, so keep it off the async workers
+    let handle = tokio::runtime::Handle::current();
+    let (columns, out, more) = tokio::task::spawn_blocking(move || handle.block_on(run_scoped(c, sc, &sql)))
+        .await
+        .map_err(|e| AppError::Internal(format!("query task failed: {e}")))??;
+    Ok(Json(json!({
+        "columns": columns, "rows": out, "row_limit": RESULT_CAP, "more_rows": more,
+        "scanned": seen.min(SCAN_CAP), "scan_limit": SCAN_CAP, "windowed": seen > SCAN_CAP,
+    })))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const SCHEMA: &str = concat!(include_str!("../migrations/0004_access_log.sql"), include_str!("../migrations/0007_access_log_clients.sql"));
+
+    /// A real table with `n` rows in two namespaces: "default" (n rows) and "other" (5 rows the caller must never see).
+    async fn setup(n: i64) -> (Connection, Scope) {
+        let d = libsql::Builder::new_local(":memory:").build().await.unwrap();
+        let c = d.connect().unwrap();
+        c.execute_batch(SCHEMA).await.unwrap();
+        c.execute_batch("CREATE TABLE users(id TEXT); INSERT INTO users VALUES ('secret');").await.unwrap();
+        for i in 0..n + 5 {
+            let ns = if i < n { "default" } else { "other" };
+            let v = if i % 4 == 0 { "b" } else { "a" };
+            c.execute(
+                "INSERT INTO access_log(ts, namespace, flag, env, event_id, variant, value, reason, version, actor) VALUES (?1,?2,'f','dev',?3,?4,'true','percentage',1,'key:ci')",
+                params![format!("2026-01-01T00:00:{:02}.000Z", i % 60), ns, format!("evt-{i}"), v],
+            )
+            .await
+            .unwrap();
+        }
+        (c, Scope { sql: "namespace = ?".into(), args: vec![Value::Text("default".into())] })
+    }
+
+    async fn run(sql: &str) -> Result<(Vec<String>, Vec<Vec<Json_>>, bool), AppError> {
+        let (c, sc) = setup(100).await;
+        run_scoped(c, sc, sql).await
+    }
+
+    fn msg(e: AppError) -> String {
+        match e {
+            AppError::BadRequest(m) => m,
+            _ => "other".into(),
+        }
+    }
+
+    #[tokio::test]
+    async fn answers_ordinary_queries() {
+        let (cols, out, _) = run("WITH x AS (SELECT variant, COUNT(*) n FROM access_log GROUP BY variant) SELECT variant, n, round(100.0*n/(SELECT COUNT(*) FROM access_log),1) pct FROM x ORDER BY n DESC").await.unwrap();
+        assert_eq!(cols, ["variant", "n", "pct"]);
+        assert_eq!(out[0][0], "a");
+        assert_eq!(out[0][1], 75);
+        assert!(run("SELECT event_id FROM access_log WHERE event_id LIKE 'evt-1%' ORDER BY id DESC LIMIT 3").await.unwrap().1.len() == 3);
+    }
+
+    #[tokio::test]
+    async fn only_the_callers_slice_is_visible() {
+        // the 5 rows of namespace "other" exist in the same table but not behind the CTE
+        assert_eq!(run("SELECT COUNT(*) FROM access_log").await.unwrap().1[0][0], 100);
+        assert_eq!(run("SELECT COUNT(*) FROM access_log WHERE namespace = 'other'").await.unwrap().1[0][0], 0);
+        // ways of naming the real table past the CTE are refused before they run
+        for sql in [
+            "SELECT COUNT(*) FROM main.access_log",
+            "SELECT COUNT(*) FROM \"main\".\"access_log\"",
+            "SELECT COUNT(*) FROM [MAIN].access_log",
+            "SELECT COUNT(*) FROM `main`.access_log",
+        ] {
+            assert!(msg(run(sql).await.expect_err(sql)).starts_with("not allowed"), "{sql}");
+        }
+        // redefining the CTE is an error, not a way around it
+        assert!(run("WITH access_log AS (SELECT 1) SELECT * FROM access_log").await.is_err());
+    }
+
+    #[tokio::test]
+    async fn the_authorizer_refuses_everything_else() {
+        for sql in [
+            "SELECT * FROM sqlite_master",
+            "SELECT * FROM users",
+            "SELECT name FROM pragma_table_info('access_log')",
+            "DELETE FROM access_log",
+            "INSERT INTO access_log(id) VALUES (999)",
+            "UPDATE access_log SET variant = 'x'",
+            "DROP TABLE access_log",
+            "CREATE TABLE t(x)",
+            "PRAGMA table_info(access_log)",
+            "ATTACH DATABASE '/tmp/x.db' AS x",
+            "SELECT zeroblob(1000000000)",
+            "SELECT randomblob(100)",
+            "SELECT printf('%1000000d', 1)",
+            "SELECT load_extension('x')",
+            "WITH RECURSIVE r(n) AS (SELECT 1 UNION ALL SELECT n+1 FROM r) SELECT count(*) FROM r",
+        ] {
+            // refused either by the authorizer or, for statements that cannot follow a WITH at all, by the parser
+            let m = msg(run(sql).await.expect_err(sql));
+            assert!(m.starts_with("not allowed") || m.contains("syntax error"), "{sql} -> {m}");
+        }
+    }
+
+    #[tokio::test]
+    async fn the_real_data_survives_the_attempts() {
+        let (c, sc) = setup(100).await;
+        let _ = run_scoped(c.clone(), Scope { sql: sc.sql.clone(), args: sc.args.clone() }, "DELETE FROM access_log").await;
+        let n = c.query("SELECT COUNT(*) FROM access_log", ()).await.unwrap().next().await.unwrap().unwrap().get::<i64>(0).unwrap();
+        assert_eq!(n, 105);
+    }
+
+    #[tokio::test]
+    async fn a_runaway_query_is_stopped() {
+        let (c, sc) = setup(3000).await;
+        let t = std::time::Instant::now();
+        let m = msg(run_scoped(c, sc, "SELECT COUNT(*) FROM access_log a, access_log b, access_log c").await.unwrap_err());
+        assert!(m.contains("was stopped"), "{m}");
+        assert!(t.elapsed() < Duration::from_secs(8));
+    }
+
+    #[test]
+    fn tags_and_client_name_are_checked() {
+        assert!(check_tags(&["test".into(), "load-1".into()]).is_ok());
+        for bad in ["", "Test", "a b", "x\"y", &"a".repeat(33)] {
+            assert!(check_tags(&[bad.into()]).is_err(), "{bad}");
+        }
+        assert!(check_tags(&vec!["a".to_string(); 6]).is_err());
+        let mut h = HeaderMap::new();
+        h.insert("x-client-name", " billing-svc ".parse().unwrap());
+        assert_eq!(client_name(&h).as_deref(), Some("billing-svc"));
+        assert_eq!(client_name(&HeaderMap::new()), None);
+        // no trusted proxy configured: a forged X-Forwarded-For is ignored
+        h.insert("x-forwarded-for", "6.6.6.6".parse().unwrap());
+        assert_eq!(client_ip(&h, "10.0.0.7:1234".parse().unwrap()), "10.0.0.7");
+    }
+
+    #[test]
+    fn hashing_is_stable_and_hides_the_id() {
+        assert_eq!(hash_subject("alice"), hash_subject("alice"));
+        assert_ne!(hash_subject("alice"), hash_subject("bob"));
+        assert!(!hash_subject("alice").contains("alice"));
+    }
+}

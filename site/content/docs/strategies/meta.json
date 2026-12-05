@@ -1,0 +1,4 @@
+{
+  "title": "Strategies",
+  "pages": ["index", "static", "percentage", "phased", "rotation", "scheduled", "window"]
+}
