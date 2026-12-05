@@ -27,8 +27,14 @@ pub struct Flag {
 
 pub fn boolean_variants() -> Vec<Variant> {
     vec![
-        Variant { key: "true".into(), value: json!(true) },
-        Variant { key: "false".into(), value: json!(false) },
+        Variant {
+            key: "true".into(),
+            value: json!(true),
+        },
+        Variant {
+            key: "false".into(),
+            value: json!(false),
+        },
     ]
 }
 
@@ -36,7 +42,9 @@ pub fn boolean_variants() -> Vec<Variant> {
 pub fn valid_name(s: &str) -> bool {
     !s.is_empty()
         && s.len() <= 64
-        && s.bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || matches!(b, b'-' | b'_' | b'.'))
+        && s.bytes().all(|b| {
+            b.is_ascii_lowercase() || b.is_ascii_digit() || matches!(b, b'-' | b'_' | b'.')
+        })
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
@@ -122,7 +130,10 @@ pub enum Strategy {
         after: After,
     },
     /// One variant, switched at timestamps. No subject_id needed.
-    Scheduled { default: String, changes: Vec<Change> },
+    Scheduled {
+        default: String,
+        changes: Vec<Change>,
+    },
     /// `variant` inside a daily window, `default` outside it. Times are wall-clock in `timezone` (IANA name,
     /// e.g. "Asia/Kolkata"); `from` is inclusive, `to` exclusive, and `from` after `to` wraps midnight.
     /// `days` limits the window to weekdays (empty = every day); for a wrapping window, the day it starts on.
@@ -193,11 +204,17 @@ impl EnvConfig {
     pub fn validate(&self, flag: &Flag) -> Result<(), String> {
         let has = |v: &str| flag.variants.iter().any(|x| x.key == v);
         let need = |v: &str, what: &str| -> Result<(), String> {
-            if has(v) { Ok(()) } else { Err(format!("{what}: unknown variant '{v}'")) }
+            if has(v) {
+                Ok(())
+            } else {
+                Err(format!("{what}: unknown variant '{v}'"))
+            }
         };
         match (&self.off_variant, flag.kind) {
             (Some(v), _) => need(v, "off_variant")?,
-            (None, Kind::Multivariate) => return Err("off_variant is required for multivariate flags".into()),
+            (None, Kind::Multivariate) => {
+                return Err("off_variant is required for multivariate flags".into());
+            }
             (None, Kind::Boolean) => {}
         }
         for (id, v) in &self.overrides {
@@ -232,13 +249,22 @@ impl EnvConfig {
                     }
                 }
             }
-            Strategy::Window { variant, default, from, to, timezone, .. } => {
+            Strategy::Window {
+                variant,
+                default,
+                from,
+                to,
+                timezone,
+                ..
+            } => {
                 need(variant, "window")?;
                 need(default, "window default")?;
                 if from == to {
                     return Err("window: from and to must differ".into());
                 }
-                timezone.parse::<chrono_tz::Tz>().map_err(|_| format!("window: unknown timezone '{timezone}'"))?;
+                timezone
+                    .parse::<chrono_tz::Tz>()
+                    .map_err(|_| format!("window: unknown timezone '{timezone}'"))?;
             }
             Strategy::Scheduled { default, changes } => {
                 need(default, "scheduled default")?;

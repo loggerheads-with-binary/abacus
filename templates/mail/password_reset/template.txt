@@ -1,0 +1,8 @@
+A new password was created for your Abacus account at your request. Your other sessions were signed out.
+
+Username: {{ d.user.username }}
+New password: {{ d.password }}
+
+You will be asked to choose a new password when you sign in. If you did not ask for this, contact an admin now.
+
+Sign in: {{ url }}

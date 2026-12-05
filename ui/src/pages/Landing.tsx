@@ -1,5 +1,6 @@
 import { WebAuthnAbortService, browserSupportsWebAuthnAutofill } from "@simplewebauthn/browser";
 import { Alert, Anchor, Box, Button, Center, Divider, Group, Paper, PasswordInput, SimpleGrid, Stack, Text, TextInput, Title, Code, ThemeIcon } from "@mantine/core";
+import { post } from "../api";
 import { IconApi, IconBook, IconFingerprint, IconFlag, IconGitMerge, IconKey, IconRoute, IconShieldCheck } from "@tabler/icons-react";
 import { useEffect, useState } from "react";
 import { Link, useNavigate } from "react-router-dom";
@@ -53,6 +54,8 @@ export default function Landing() {
   const [password, setPassword] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [forgot, setForgot] = useState(false);
+  const [forgotDone, setForgotDone] = useState<string | null>(null);
 
   // Conditional UI: if this browser can autofill passkeys, the username field offers them as the user types.
   useEffect(() => {
@@ -157,6 +160,37 @@ export default function Landing() {
                 <Alert color="red" mt="md">
                   {error}
                 </Alert>
+              )}
+              <Anchor component="button" type="button" size="sm" mt="md" onClick={() => setForgot(!forgot)}>
+                Forgot password?
+              </Anchor>
+              {forgot && (
+                <Stack mt="xs" gap="sm">
+                  {forgotDone ? (
+                    <Alert color="green">{forgotDone}</Alert>
+                  ) : (
+                    <>
+                      <Text size="sm" c="dimmed">
+                        Enter your username or email above. A new password is emailed to you, and you must choose a new one when you sign in.
+                      </Text>
+                      <Button
+                        variant="default"
+                        disabled={!identifier.trim()}
+                        loading={busy}
+                        onClick={() => {
+                          setBusy(true);
+                          setError(null);
+                          post<{ message: string }>("/v1/auth/forgot-password", { identifier: identifier.trim() })
+                            .then((r) => setForgotDone(r.message))
+                            .catch((e) => setError(friendly(e)))
+                            .finally(() => setBusy(false));
+                        }}
+                      >
+                        Email me a new password
+                      </Button>
+                    </>
+                  )}
+                </Stack>
               )}
             </Paper>
             <Group justify="center" gap="lg">

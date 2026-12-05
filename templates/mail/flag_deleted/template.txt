@@ -1,0 +1,3 @@
+{{ d.by }} deleted the flag {{ d.target() }}. Its configs in every environment were removed.
+
+Open Abacus: {{ url }}

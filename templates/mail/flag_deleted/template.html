@@ -1,0 +1,6 @@
+{% extends "mail/_layout.html" %}
+{% block title %}Flag deleted in Abacus{% endblock %}
+{% block heading %}Flag deleted{% endblock %}
+{% block body %}
+<p style="margin:0;"><strong style="color:#1f1a3d;">{{ d.by }}</strong> deleted the flag <strong style="color:#4230a0;">{{ d.target() }}</strong>. Its configs in every environment were removed.</p>
+{% endblock %}

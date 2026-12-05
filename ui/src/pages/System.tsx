@@ -1,8 +1,8 @@
-import { Button, Card, FileInput, Group, JsonInput, NumberInput, Stack, Table, Tabs, Text, Textarea, TextInput, Title, Badge, ActionIcon, Modal } from "@mantine/core";
+import { Alert, Button, Card, FileInput, Group, JsonInput, NumberInput, Stack, Switch, Table, Tabs, Text, Textarea, TextInput, TagsInput, Title, Badge, ActionIcon, Modal } from "@mantine/core";
 import { useDisclosure } from "@mantine/hooks";
 import { IconDownload, IconEdit, IconMail, IconPlus, IconTrash, IconUpload } from "@tabler/icons-react";
-import { useMutation, useQueryClient } from "@tanstack/react-query";
-import { useState } from "react";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useState, useEffect } from "react";
 import { del, get, post, put } from "../api";
 import { useAuth } from "../auth";
 import { PageHeader } from "../components/ui";
@@ -35,6 +35,94 @@ function Email() {
           <TextInput label="Send to" w={320} value={to} onChange={(e) => setTo(e.currentTarget.value)} />
           <Button leftSection={<IconMail size={16} />} loading={m.isPending} disabled={!to} onClick={() => m.mutate()}>Send test email</Button>
         </Group>
+      </Stack>
+    </Card>
+  );
+}
+
+type EmailEvent = { key: string; label: string; who: string; default_on: boolean; cc_allowed: boolean; enabled: boolean; cc: string[] };
+type EmailSettings = { events: EmailEvent[]; global_cc: string[]; email_enabled: boolean };
+const EMAIL_KEY = ["email-settings"];
+
+function useEmailSave(onFail: () => void) {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: ({ path, body }: { path: string; body: unknown }) => put(`/v1/system/email${path}`, body),
+    onSuccess: () => void qc.invalidateQueries({ queryKey: EMAIL_KEY }),
+    onError: (e) => {
+      onFail();
+      notifyError(e, "Could not save");
+    },
+  });
+}
+
+/** Address list that saves when the admin leaves the field. Local edits are dropped if the save fails. */
+function CcList({ label, value, disabled, placeholder, onSave }: { label: string; value: string[]; disabled?: boolean; placeholder: string; onSave: (cc: string[]) => void }) {
+  const [cc, setCc] = useState(value);
+  useEffect(() => setCc(value), [value]);
+  const changed = JSON.stringify(cc) !== JSON.stringify(value);
+  return (
+    <TagsInput
+      aria-label={label}
+      size="xs"
+      w="100%"
+      value={cc}
+      disabled={disabled}
+      placeholder={disabled ? "Not used for this email" : placeholder}
+      onChange={setCc}
+      onBlur={() => changed && onSave(cc)}
+    />
+  );
+}
+
+function Notifications() {
+  const q = useQuery({ queryKey: EMAIL_KEY, queryFn: () => get<EmailSettings>("/v1/system/email") });
+  const reset = () => void q.refetch();
+  const save = useEmailSave(reset);
+  const data = q.data;
+  return (
+    <Card padding="md">
+      <Stack>
+        <Title order={4}>Email notifications</Title>
+        <Text size="sm" c="dimmed">
+          Turn each email on or off and add CC addresses. A CC address on an event gets a copy of every email of that event. The global list is added to every event except the password emails.
+        </Text>
+        {data && !data.email_enabled && <Alert color="yellow">Email is off on this server (ABACUS_EMAIL_ENABLED). Settings are saved, but nothing is sent.</Alert>}
+        <Alert color="red" variant="light">
+          Password emails are never copied. Password reset, new user invitation and password changed go only to the account holder, even when a CC list is set.
+        </Alert>
+        <div>
+          <Text fw={600} size="sm">Global CC list</Text>
+          <Text size="xs" c="dimmed" mb={4}>Added to every email except password emails. Up to 20 addresses.</Text>
+          <CcList label="Global CC list" value={data?.global_cc ?? []} placeholder="Add address" onSave={(cc) => save.mutate({ path: "/cc", body: { cc } })} />
+        </div>
+        <Table>
+          <Table.Thead>
+            <Table.Tr>
+              <Table.Th>Email</Table.Th>
+              <Table.Th>On</Table.Th>
+              <Table.Th>CC for this email</Table.Th>
+            </Table.Tr>
+          </Table.Thead>
+          <Table.Tbody>
+            {(data?.events ?? []).map((e) => (
+              <Table.Tr key={e.key}>
+                <Table.Td>
+                  <Text fw={600} size="sm">{e.label}</Text>
+                  <Text size="xs" c="dimmed">To: {e.who}</Text>
+                  {!e.cc_allowed && <Badge color="red" variant="light" size="xs" mt={4}>Password email: never CC'd</Badge>}
+                  {e.default_on && <Badge variant="outline" size="xs" mt={4} ml={4}>On by default</Badge>}
+                </Table.Td>
+                <Table.Td>
+                  <Switch aria-label={`${e.label} on`} checked={e.enabled} disabled={save.isPending} onChange={(ev) => save.mutate({ path: `/events/${e.key}`, body: { enabled: ev.currentTarget.checked } })} />
+                </Table.Td>
+                <Table.Td w={320}>
+                  <CcList label={`${e.label} CC`} value={e.cc} disabled={!e.cc_allowed} placeholder="Add address" onSave={(cc) => save.mutate({ path: `/events/${e.key}`, body: { cc } })} />
+                </Table.Td>
+              </Table.Tr>
+            ))}
+          </Table.Tbody>
+        </Table>
       </Stack>
     </Card>
   );
@@ -212,10 +300,12 @@ export default function System() {
         <Tabs.List>
           <Tabs.Tab value="schemas">JSON Schemas</Tabs.Tab>
           <Tabs.Tab value="data">Export / import</Tabs.Tab>
+          <Tabs.Tab value="notifications">Email notifications</Tabs.Tab>
           <Tabs.Tab value="maintenance">Maintenance</Tabs.Tab>
         </Tabs.List>
         <Tabs.Panel value="schemas" pt="md"><Schemas /></Tabs.Panel>
         <Tabs.Panel value="data" pt="md"><Data /></Tabs.Panel>
+        <Tabs.Panel value="notifications" pt="md"><Notifications /></Tabs.Panel>
         <Tabs.Panel value="maintenance" pt="md">
           <Stack>
             <Email />

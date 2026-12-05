@@ -1,0 +1,7 @@
+{% extends "mail/_layout.html" %}
+{% block title %}Promotion approved in Abacus{% endblock %}
+{% block heading %}Promotion approved{% endblock %}
+{% block body %}
+<p style="margin:0 0 16px 0;"><strong style="color:#1f1a3d;">{{ d.by }}</strong> approved the promotion of <strong style="color:#4230a0;">{{ d.flags_text() }}</strong> from <strong>{{ d.from }}</strong> to <strong>{{ d.to }}</strong> in <strong>{{ d.ns }}</strong>. The changes are applied.</p>
+<p style="margin:0;font-size:14px;color:#6b6590;"><strong>Reason:</strong> {{ d.reason }}</p>
+{% endblock %}

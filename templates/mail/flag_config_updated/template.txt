@@ -1,0 +1,3 @@
+{{ d.by }} updated {{ d.target() }}.
+
+Open Abacus: {{ url }}

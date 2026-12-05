@@ -1,0 +1,3 @@
+{{ d.by }} {{ d.action }} the API key {{ d.name }}.
+
+Open Abacus: {{ url }}

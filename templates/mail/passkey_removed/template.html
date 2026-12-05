@@ -1,0 +1,6 @@
+{% extends "mail/_layout.html" %}
+{% block title %}A passkey was removed from your Abacus account{% endblock %}
+{% block heading %}Passkey removed{% endblock %}
+{% block body %}
+<p style="margin:0;">The passkey named <strong style="color:#1f1a3d;">{{ d.name }}</strong> was removed from the account <strong style="color:#1f1a3d;">{{ d.user.username }}</strong>. If this was not you, contact an admin now.</p>
+{% endblock %}

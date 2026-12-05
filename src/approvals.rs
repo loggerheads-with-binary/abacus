@@ -12,6 +12,7 @@ use crate::{
     db::{self, Target},
     error::AppError,
     model::EnvConfig,
+    notice::{self, Notice},
 };
 use axum::{
     Json, Router,
@@ -88,13 +89,31 @@ impl Approval {
         while let Some(r) = rows.next().await? {
             decisions.push(json!({ "by": db::s(&r, 0)?, "decision": db::s(&r, 1)?, "reason": db::s(&r, 2)?, "at": db::s(&r, 3)? }));
         }
-        let approved = decisions.iter().filter(|d| d["decision"] == "approve").count();
+        let approved = decisions
+            .iter()
+            .filter(|d| d["decision"] == "approve")
+            .count();
         Ok(json!({
             "id": self.id, "namespace": self.namespace, "from": self.from_env, "to": self.to_env, "status": self.status,
             "changes": self.payload, "requested_by": self.requested_by, "decided_by": self.decided_by,
             "decided_at": self.decided_at, "note": self.note, "created_at": self.created_at,
             "reason": self.reason, "required": self.required, "approved": approved, "decisions": decisions,
         }))
+    }
+}
+
+/// The approval as seen by the notifications. `by` is whoever took this step.
+fn notice_of(a: &Approval, by: &str, reason: &str, outcome: &'static str) -> notice::Approval {
+    notice::Approval {
+        id: a.id.clone(),
+        ns: a.namespace.clone(),
+        from: a.from_env.clone(),
+        to: a.to_env.clone(),
+        flags: a.payload.iter().map(|e| e.flag.clone()).collect(),
+        reason: reason.into(),
+        by: by.into(),
+        requester_id: a.requested_by_user.clone(),
+        outcome,
     }
 }
 
@@ -105,13 +124,20 @@ pub fn clean_reason(r: Option<&str>, missing: &str) -> Result<String, AppError> 
         return Err(AppError::BadRequest(missing.into()));
     }
     if r.chars().count() > 1000 {
-        return Err(AppError::BadRequest("reason must be at most 1000 characters".into()));
+        return Err(AppError::BadRequest(
+            "reason must be at most 1000 characters".into(),
+        ));
     }
     Ok(r.to_string())
 }
 
 async fn load(c: &Connection, id: &str) -> Result<Approval, AppError> {
-    let mut rows = c.query(&format!("SELECT {COLS} FROM approvals WHERE id = ?1"), params![id]).await?;
+    let mut rows = c
+        .query(
+            &format!("SELECT {COLS} FROM approvals WHERE id = ?1"),
+            params![id],
+        )
+        .await?;
     match rows.next().await? {
         Some(r) => from_row(&r),
         None => Err(AppError::NotFound("approval not found".into())),
@@ -120,7 +146,16 @@ async fn load(c: &Connection, id: &str) -> Result<Approval, AppError> {
 
 /// Called by promote. Records the request; nothing is applied until someone approves it.
 #[allow(clippy::too_many_arguments)]
-pub async fn create(c: &Connection, ns: &str, from: &str, to: &str, entries: &[Entry], p: &Principal, reason: &str, required: i64) -> Result<String, AppError> {
+pub async fn create(
+    c: &Connection,
+    ns: &str,
+    from: &str,
+    to: &str,
+    entries: &[Entry],
+    p: &Principal,
+    reason: &str,
+    required: i64,
+) -> Result<String, AppError> {
     let id = uuid::Uuid::new_v4().to_string();
     c.execute(
         "INSERT INTO approvals(id, namespace, from_env, to_env, payload, requested_by, requested_by_user, created_at, reason, required) VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10)",
@@ -149,19 +184,39 @@ pub async fn create(c: &Connection, ns: &str, from: &str, to: &str, entries: &[E
 async fn can_decide(c: &Connection, p: &Principal, a: &Approval) -> Result<(), AppError> {
     let u = p.user()?;
     if !p.perms.approve || !db::env_approvers(c, &a.to_env).await?.contains(&u.username) {
-        return Err(AppError::Denied("you are not an approver for this environment".into()));
+        return Err(AppError::Denied(
+            "you are not an approver for this environment".into(),
+        ));
     }
-    if !(p.can_write(&a.namespace, Some(&a.to_env)) && p.can_read(&a.namespace, Some(&a.from_env)) && !p.needs_approval(&a.to_env)) {
-        return Err(AppError::Denied("you cannot decide promotions into this environment".into()));
+    if !(p.can_write(&a.namespace, Some(&a.to_env))
+        && p.can_read(&a.namespace, Some(&a.from_env))
+        && !p.needs_approval(&a.to_env))
+    {
+        return Err(AppError::Denied(
+            "you cannot decide promotions into this environment".into(),
+        ));
     }
     Ok(())
 }
 
 fn pending(a: &Approval) -> Result<(), AppError> {
-    if a.status == "pending" { Ok(()) } else { Err(AppError::Conflict(format!("request is already {}", a.status))) }
+    if a.status == "pending" {
+        Ok(())
+    } else {
+        Err(AppError::Conflict(format!(
+            "request is already {}",
+            a.status
+        )))
+    }
 }
 
-async fn finish(c: &Connection, a: &Approval, status: &str, by: &str, note: Option<&str>) -> Result<(), AppError> {
+async fn finish(
+    c: &Connection,
+    a: &Approval,
+    status: &str,
+    by: &str,
+    note: Option<&str>,
+) -> Result<(), AppError> {
     let n = c
         .execute(
             "UPDATE approvals SET status = ?1, decided_by = ?2, decided_at = ?3, note = ?4 WHERE id = ?5 AND status = 'pending'",
@@ -169,7 +224,9 @@ async fn finish(c: &Connection, a: &Approval, status: &str, by: &str, note: Opti
         )
         .await?;
     if n == 0 {
-        return Err(AppError::Conflict("request was decided concurrently".into()));
+        return Err(AppError::Conflict(
+            "request was decided concurrently".into(),
+        ));
     }
     Ok(())
 }
@@ -222,7 +279,13 @@ struct Decision {
 }
 
 /// One row per actor per request; a second decision from the same actor is a conflict.
-async fn record(c: &Connection, a: &Approval, by: &str, decision: &str, reason: &str) -> Result<(), AppError> {
+async fn record(
+    c: &Connection,
+    a: &Approval,
+    by: &str,
+    decision: &str,
+    reason: &str,
+) -> Result<(), AppError> {
     c.execute(
         "INSERT INTO approval_decisions(approval_id, decided_by, decision, reason, created_at) VALUES (?1,?2,?3,?4,?5)",
         params![a.id.as_str(), by, decision, reason, now_ms()],
@@ -232,11 +295,18 @@ async fn record(c: &Connection, a: &Approval, by: &str, decision: &str, reason: 
     Ok(())
 }
 
-async fn approve(State(s): State<AppState>, h: HeaderMap, Path(id): Path<String>, Json(d): Json<Decision>) -> R {
+async fn approve(
+    State(s): State<AppState>,
+    h: HeaderMap,
+    Path(id): Path<String>,
+    Json(d): Json<Decision>,
+) -> R {
     let p = authenticate(&s, &h).await?;
     let reason = clean_reason(d.reason.as_deref(), "a reason is required")?;
     let c = db::connect(&s.db).await?;
-    let tx = c.transaction_with_behavior(TransactionBehavior::Immediate).await?;
+    let tx = c
+        .transaction_with_behavior(TransactionBehavior::Immediate)
+        .await?;
     // read inside the write lock so two approvers cannot both see "one more needed"
     let a = load(&tx, &id).await?;
     can_decide(&tx, &p, &a).await?;
@@ -245,54 +315,129 @@ async fn approve(State(s): State<AppState>, h: HeaderMap, Path(id): Path<String>
     let mut rows = tx.query("SELECT COUNT(*) FROM approval_decisions WHERE approval_id = ?1 AND decision = 'approve'", params![a.id.as_str()]).await?;
     let approved = rows.next().await?.map_or(Ok(0), |r| r.get::<i64>(0))?;
     drop(rows);
-    let target = Target { ns: Some(&a.namespace), flag: None, env: Some(&a.to_env) };
+    let target = Target {
+        ns: Some(&a.namespace),
+        flag: None,
+        env: Some(&a.to_env),
+    };
     if approved < a.required {
         db::audit(&tx, &p.actor, "approval.approve", target, None, Some(&json!({ "id": a.id, "approved": approved, "required": a.required, "reason": reason }))).await?;
         tx.commit().await?;
-        return Ok(Json(json!({ "status": "pending", "approved": approved, "required": a.required })));
+        return Ok(Json(
+            json!({ "status": "pending", "approved": approved, "required": a.required }),
+        ));
     }
     let mut saved = vec![];
     for e in &a.payload {
-        let before = db::get_config(&tx, &a.namespace, &e.flag, &a.to_env).await?.map(|(_, cfg)| cfg);
-        let v = db::save_config(&tx, &a.namespace, &e.flag, &a.to_env, &e.config, Some(e.expected_version)).await.map_err(|err| match err {
-            AppError::Conflict(m) => AppError::Conflict(format!("{m} ('{}' changed since the request; request the promotion again)", e.flag)),
+        let before = db::get_config(&tx, &a.namespace, &e.flag, &a.to_env)
+            .await?
+            .map(|(_, cfg)| cfg);
+        let v = db::save_config(
+            &tx,
+            &a.namespace,
+            &e.flag,
+            &a.to_env,
+            &e.config,
+            Some(e.expected_version),
+        )
+        .await
+        .map_err(|err| match err {
+            AppError::Conflict(m) => AppError::Conflict(format!(
+                "{m} ('{}' changed since the request; request the promotion again)",
+                e.flag
+            )),
             other => other,
         })?;
+        db::touch_flag(&tx, &a.namespace, &e.flag, p.owner_id.as_deref()).await?;
         saved.push((&e.flag, v, &e.config));
-        let t = Target { ns: Some(&a.namespace), flag: Some(&e.flag), env: Some(&a.to_env) };
+        let t = Target {
+            ns: Some(&a.namespace),
+            flag: Some(&e.flag),
+            env: Some(&a.to_env),
+        };
         let action = format!("config.promote:{}:approval {}", a.from_env, a.id);
-        db::audit(&tx, &p.actor, &action, t, Some(&json!(before)), Some(&json!(e.config))).await?;
+        db::audit(
+            &tx,
+            &p.actor,
+            &action,
+            t,
+            Some(&json!(before)),
+            Some(&json!(e.config)),
+        )
+        .await?;
     }
     finish(&tx, &a, "approved", &p.actor, Some(&reason)).await?;
     db::audit(&tx, &p.actor, "approval.approve", target, None, Some(&json!({ "id": a.id, "approved": approved, "required": a.required, "reason": reason, "applied": true }))).await?;
     tx.commit().await?;
     for (flag, v, cfg) in saved {
-        s.cache.put_config(&a.namespace, flag, &a.to_env, v, cfg).await;
+        s.cache
+            .put_config(&a.namespace, flag, &a.to_env, v, cfg)
+            .await;
     }
-    Ok(Json(json!({ "status": "approved", "approved": approved, "required": a.required, "applied": a.payload.iter().map(|e| e.flag.as_str()).collect::<Vec<_>>() })))
+    notice::send(
+        &s,
+        &c,
+        Notice::ApprovalApproved(notice_of(&a, &p.actor, &reason, "")),
+    )
+    .await;
+    Ok(Json(
+        json!({ "status": "approved", "approved": approved, "required": a.required, "applied": a.payload.iter().map(|e| e.flag.as_str()).collect::<Vec<_>>() }),
+    ))
 }
 
-async fn reject(State(s): State<AppState>, h: HeaderMap, Path(id): Path<String>, Json(d): Json<Decision>) -> R {
+async fn reject(
+    State(s): State<AppState>,
+    h: HeaderMap,
+    Path(id): Path<String>,
+    Json(d): Json<Decision>,
+) -> R {
     let p = authenticate(&s, &h).await?;
     let reason = clean_reason(d.reason.as_deref(), "a reason is required")?;
     let c = db::connect(&s.db).await?;
-    let tx = c.transaction_with_behavior(TransactionBehavior::Immediate).await?;
+    let tx = c
+        .transaction_with_behavior(TransactionBehavior::Immediate)
+        .await?;
     let a = load(&tx, &id).await?;
     can_decide(&tx, &p, &a).await?;
     pending(&a)?;
     record(&tx, &a, &p.actor, "reject", &reason).await?;
     finish(&tx, &a, "rejected", &p.actor, Some(&reason)).await?;
-    db::audit(&tx, &p.actor, "approval.reject", Target { ns: Some(&a.namespace), flag: None, env: Some(&a.to_env) }, None, Some(&json!({ "id": a.id, "reason": reason }))).await?;
+    db::audit(
+        &tx,
+        &p.actor,
+        "approval.reject",
+        Target {
+            ns: Some(&a.namespace),
+            flag: None,
+            env: Some(&a.to_env),
+        },
+        None,
+        Some(&json!({ "id": a.id, "reason": reason })),
+    )
+    .await?;
     tx.commit().await?;
+    notice::send(
+        &s,
+        &c,
+        Notice::ApprovalClosed(notice_of(&a, &p.actor, &reason, "rejected")),
+    )
+    .await;
     Ok(Json(json!({ "status": "rejected" })))
 }
 
 /// The requester (or an admin) withdraws a pending request.
-async fn cancel(State(s): State<AppState>, h: HeaderMap, Path(id): Path<String>, Json(d): Json<Decision>) -> R {
+async fn cancel(
+    State(s): State<AppState>,
+    h: HeaderMap,
+    Path(id): Path<String>,
+    Json(d): Json<Decision>,
+) -> R {
     let p = authenticate(&s, &h).await?;
     let reason = clean_reason(d.reason.as_deref(), "a reason is required")?;
     let c = db::connect(&s.db).await?;
-    let tx = c.transaction_with_behavior(TransactionBehavior::Immediate).await?;
+    let tx = c
+        .transaction_with_behavior(TransactionBehavior::Immediate)
+        .await?;
     let a = load(&tx, &id).await?;
     if !(p.admin || (p.owner_id.is_some() && p.owner_id == a.requested_by_user)) {
         return Err(AppError::Forbidden);
@@ -300,7 +445,25 @@ async fn cancel(State(s): State<AppState>, h: HeaderMap, Path(id): Path<String>,
     pending(&a)?;
     record(&tx, &a, &p.actor, "cancel", &reason).await?;
     finish(&tx, &a, "cancelled", &p.actor, Some(&reason)).await?;
-    db::audit(&tx, &p.actor, "approval.cancel", Target { ns: Some(&a.namespace), flag: None, env: Some(&a.to_env) }, None, Some(&json!({ "id": a.id, "reason": reason }))).await?;
+    db::audit(
+        &tx,
+        &p.actor,
+        "approval.cancel",
+        Target {
+            ns: Some(&a.namespace),
+            flag: None,
+            env: Some(&a.to_env),
+        },
+        None,
+        Some(&json!({ "id": a.id, "reason": reason })),
+    )
+    .await?;
     tx.commit().await?;
+    notice::send(
+        &s,
+        &c,
+        Notice::ApprovalClosed(notice_of(&a, &p.actor, &reason, "cancelled")),
+    )
+    .await;
     Ok(Json(json!({ "status": "cancelled" })))
 }

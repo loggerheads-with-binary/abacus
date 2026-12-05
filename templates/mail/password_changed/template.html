@@ -1,0 +1,6 @@
+{% extends "mail/_layout.html" %}
+{% block title %}Your Abacus password was changed{% endblock %}
+{% block heading %}Your password was changed{% endblock %}
+{% block body %}
+<p style="margin:0;">The password for <strong style="color:#1f1a3d;">{{ d.user.username }}</strong> was changed. If this was not you, contact an admin now.</p>
+{% endblock %}

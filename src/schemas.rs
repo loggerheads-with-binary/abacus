@@ -21,7 +21,9 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 
 pub fn routes() -> Router<AppState> {
-    Router::new().route("/v1/schemas", get(list).post(create)).route("/v1/schemas/:id", put(update).delete(remove))
+    Router::new()
+        .route("/v1/schemas", get(list).post(create))
+        .route("/v1/schemas/:id", put(update).delete(remove))
 }
 
 /// Errors if `schema` is not a valid JSON Schema.
@@ -34,7 +36,10 @@ pub fn check_values(schema: &Value, variants: &[Variant]) -> Result<(), AppError
     let v = compile(schema)?;
     for var in variants {
         if let Some(e) = v.iter_errors(&var.value).next() {
-            return Err(bad(&format!("variant '{}' does not match the schema: {e}", var.key)));
+            return Err(bad(&format!(
+                "variant '{}' does not match the schema: {e}",
+                var.key
+            )));
         }
     }
     Ok(())
@@ -42,12 +47,19 @@ pub fn check_values(schema: &Value, variants: &[Variant]) -> Result<(), AppError
 
 /// The schema a flag is bound to, if any.
 pub async fn for_flag(c: &Connection, ns: &str, key: &str) -> Result<Option<String>, AppError> {
-    let mut r = c.query("SELECT schema_id FROM flags WHERE namespace = ?1 AND flag_key = ?2", params![ns, key]).await?;
+    let mut r = c
+        .query(
+            "SELECT schema_id FROM flags WHERE namespace = ?1 AND flag_key = ?2",
+            params![ns, key],
+        )
+        .await?;
     Ok(r.next().await?.and_then(|r| db::opt(&r, 0)))
 }
 
 pub async fn load(c: &Connection, id: &str) -> Result<Value, AppError> {
-    let mut r = c.query("SELECT schema FROM json_schemas WHERE id = ?1", params![id]).await?;
+    let mut r = c
+        .query("SELECT schema FROM json_schemas WHERE id = ?1", params![id])
+        .await?;
     match r.next().await? {
         Some(r) => Ok(serde_json::from_str(&db::s(&r, 0)?)?),
         None => Err(bad("unknown schema_id")),
@@ -96,7 +108,11 @@ fn check_body(b: &Body) -> Result<(), AppError> {
 }
 
 fn unique(e: libsql::Error) -> AppError {
-    if e.to_string().contains("UNIQUE") { AppError::Conflict("a schema with that name already exists".into()) } else { e.into() }
+    if e.to_string().contains("UNIQUE") {
+        AppError::Conflict("a schema with that name already exists".into())
+    } else {
+        e.into()
+    }
 }
 
 async fn create(State(s): State<AppState>, h: HeaderMap, Json(b): Json<Body>) -> R {
@@ -112,21 +128,43 @@ async fn create(State(s): State<AppState>, h: HeaderMap, Json(b): Json<Body>) ->
     )
     .await
     .map_err(unique)?;
-    db::audit(&c, &p.actor, "schema.create", Target::default(), None, Some(&json!({ "id": id, "name": b.name.trim() }))).await?;
+    db::audit(
+        &c,
+        &p.actor,
+        "schema.create",
+        Target::default(),
+        None,
+        Some(&json!({ "id": id, "name": b.name.trim() })),
+    )
+    .await?;
     Ok(Json(json!({ "id": id })))
 }
 
 /// Editing a schema must not strand flags: every bound flag's variants are re-checked first.
-async fn update(State(s): State<AppState>, h: HeaderMap, Path(id): Path<String>, Json(b): Json<Body>) -> R {
+async fn update(
+    State(s): State<AppState>,
+    h: HeaderMap,
+    Path(id): Path<String>,
+    Json(b): Json<Body>,
+) -> R {
     let p = authenticate(&s, &h).await?;
     p.require_admin()?;
     check_body(&b)?;
     let c = db::connect(&s.db).await?;
-    let mut rows = c.query("SELECT namespace, flag_key, variants FROM flags WHERE schema_id = ?1", params![id.as_str()]).await?;
+    let mut rows = c
+        .query(
+            "SELECT namespace, flag_key, variants FROM flags WHERE schema_id = ?1",
+            params![id.as_str()],
+        )
+        .await?;
     while let Some(r) = rows.next().await? {
         let variants: Vec<Variant> = serde_json::from_str(&db::s(&r, 2)?)?;
         check_values(&b.schema, &variants).map_err(|e| match e {
-            AppError::BadRequest(m) => AppError::Conflict(format!("flag {}/{}: {m}", db::s(&r, 0).unwrap_or_default(), db::s(&r, 1).unwrap_or_default())),
+            AppError::BadRequest(m) => AppError::Conflict(format!(
+                "flag {}/{}: {m}",
+                db::s(&r, 0).unwrap_or_default(),
+                db::s(&r, 1).unwrap_or_default()
+            )),
             other => other,
         })?;
     }
@@ -141,7 +179,15 @@ async fn update(State(s): State<AppState>, h: HeaderMap, Path(id): Path<String>,
     if n == 0 {
         return Err(AppError::NotFound("schema not found".into()));
     }
-    db::audit(&c, &p.actor, "schema.update", Target::default(), None, Some(&json!({ "id": id, "name": b.name.trim() }))).await?;
+    db::audit(
+        &c,
+        &p.actor,
+        "schema.update",
+        Target::default(),
+        None,
+        Some(&json!({ "id": id, "name": b.name.trim() })),
+    )
+    .await?;
     Ok(Json(json!({ "id": id })))
 }
 
@@ -149,15 +195,39 @@ async fn remove(State(s): State<AppState>, h: HeaderMap, Path(id): Path<String>)
     let p = authenticate(&s, &h).await?;
     p.require_admin()?;
     let c = db::connect(&s.db).await?;
-    let mut used = c.query("SELECT COUNT(*) FROM flags WHERE schema_id = ?1", params![id.as_str()]).await?;
-    if used.next().await?.map_or(0, |r| r.get::<i64>(0).unwrap_or(0)) > 0 {
+    let mut used = c
+        .query(
+            "SELECT COUNT(*) FROM flags WHERE schema_id = ?1",
+            params![id.as_str()],
+        )
+        .await?;
+    if used
+        .next()
+        .await?
+        .map_or(0, |r| r.get::<i64>(0).unwrap_or(0))
+        > 0
+    {
         return Err(AppError::Conflict("flags still use this schema".into()));
     }
     drop(used);
-    if c.execute("DELETE FROM json_schemas WHERE id = ?1", params![id.as_str()]).await? == 0 {
+    if c.execute(
+        "DELETE FROM json_schemas WHERE id = ?1",
+        params![id.as_str()],
+    )
+    .await?
+        == 0
+    {
         return Err(AppError::NotFound("schema not found".into()));
     }
-    db::audit(&c, &p.actor, "schema.delete", Target::default(), None, Some(&json!({ "id": id }))).await?;
+    db::audit(
+        &c,
+        &p.actor,
+        "schema.delete",
+        Target::default(),
+        None,
+        Some(&json!({ "id": id })),
+    )
+    .await?;
     Ok(Json(json!({ "deleted": id })))
 }
 
@@ -166,7 +236,10 @@ mod tests {
     use super::*;
 
     fn var(k: &str, v: Value) -> Variant {
-        Variant { key: k.into(), value: v }
+        Variant {
+            key: k.into(),
+            value: v,
+        }
     }
 
     #[test]
@@ -176,6 +249,9 @@ mod tests {
         assert!(check_values(&schema, &[var("a", json!({ "color": 1 }))]).is_err());
         assert!(check_values(&schema, &[var("a", json!("plain text"))]).is_err());
         assert!(compile(&json!({ "type": "nonsense" })).is_err());
-        assert!(compile(&json!({ "$ref": "https://example.com/x.json" })).is_err(), "remote refs are never fetched");
+        assert!(
+            compile(&json!({ "$ref": "https://example.com/x.json" })).is_err(),
+            "remote refs are never fetched"
+        );
     }
 }

@@ -24,10 +24,21 @@ impl IntoResponse for AppError {
     fn into_response(self) -> Response {
         let (code, msg) = match self {
             AppError::BadRequest(m) => (StatusCode::BAD_REQUEST, m),
-            AppError::Unauthorized => (StatusCode::UNAUTHORIZED, "missing or invalid API key".into()),
-            AppError::InvalidCredentials => (StatusCode::UNAUTHORIZED, "invalid credentials".into()),
-            AppError::PasswordChange => (StatusCode::FORBIDDEN, "password change required before using the API".into()),
-            AppError::Forbidden => (StatusCode::FORBIDDEN, "you do not have permission for this action".into()),
+            AppError::Unauthorized => (
+                StatusCode::UNAUTHORIZED,
+                "missing or invalid API key".into(),
+            ),
+            AppError::InvalidCredentials => {
+                (StatusCode::UNAUTHORIZED, "invalid credentials".into())
+            }
+            AppError::PasswordChange => (
+                StatusCode::FORBIDDEN,
+                "password change required before using the API".into(),
+            ),
+            AppError::Forbidden => (
+                StatusCode::FORBIDDEN,
+                "you do not have permission for this action".into(),
+            ),
             AppError::Denied(m) => (StatusCode::FORBIDDEN, m),
             AppError::NotFound(m) => (StatusCode::NOT_FOUND, m),
             AppError::Conflict(m) => (StatusCode::CONFLICT, m),

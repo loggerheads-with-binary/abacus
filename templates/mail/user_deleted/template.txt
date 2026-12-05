@@ -1,0 +1,3 @@
+The Abacus account {{ d.username }} was deleted by an admin.
+
+Open Abacus: {{ url }}

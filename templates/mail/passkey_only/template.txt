@@ -1,0 +1,3 @@
+The account {{ d.user.username }} no longer has a password. Sign in with a passkey from now on. If you did not do this, contact an admin now.
+
+Open Abacus: {{ url }}

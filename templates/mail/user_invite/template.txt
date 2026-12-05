@@ -1,0 +1,10 @@
+Hi {{ d.user.display_name() }},
+
+You have been invited by {{ d.inviter.display_name() }}{% if let Some(e) = d.inviter.email %} ({{ e }}){% endif %} to join them on Abacus.
+
+Username: {{ d.user.username }}
+Temporary password: {{ d.password }}
+
+This is a temporary password. You will be asked to choose a new one when you first sign in.
+
+Sign in: {{ url }}

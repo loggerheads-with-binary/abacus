@@ -308,7 +308,7 @@ For a build without email: `cargo build --release --no-default-features`. To bui
 | `ABACUS_SES_REGION` | AWS chain | e.g. `us-east-1` |
 | `ABACUS_SES_ACCESS_KEY_ID` / `_SECRET_ACCESS_KEY` / `_SESSION_TOKEN` | AWS chain | key and secret together; token optional. Unset: standard AWS credentials (`AWS_*` vars, profile, instance/task role) |
 | `ABACUS_SES_CONFIGURATION_SET` | – | optional |
-Today one email exists: the invitation sent when a user with an email address is created (who invited them, sign-in URL from `ABACUS_RP_ORIGIN`, username and **temporary password**; the user must change it at first sign-in). Sending runs in the background; a failure is logged and never fails user creation. Code lives in `src/mail/`, templates (askama) in `templates/mail/`.
+Emails cover account, flag, promotion and key events: user invitations and password resets (new random password, sent by email), password and passkey changes, flag toggles and config changes, namespace/environment/tag/flag saves, promotion requests, approvals, rejections and cancellations, API keys and approve access. Admins turn each email on or off and set CC lists under System > Email notifications; the settings live in the `email_settings` table (migration 0012). Password emails never go to CC lists. Sending runs in the background; a failure is logged and never fails the request that caused it. Code lives in `src/notice.rs` (events, recipients, settings) and `src/mail/` (delivery). Templates (askama, HTML extends `mail/_layout.html`) are in `templates/mail/<event>/template.{html,txt}`.
 
 ## Redis cache (optional)
 

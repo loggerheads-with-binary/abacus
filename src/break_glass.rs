@@ -11,7 +11,8 @@ use libsql::params;
 use rand::{Rng, distributions::Alphanumeric};
 use serde_json::json;
 
-const USAGE: &str = "usage: abacus break-glass [--username <name>]   (default: the first super admin)";
+const USAGE: &str =
+    "usage: abacus break-glass [--username <name>]   (default: the first super admin)";
 
 pub async fn run(args: &[String]) -> Result<(), AppError> {
     let username = match args {
@@ -28,16 +29,40 @@ pub async fn run(args: &[String]) -> Result<(), AppError> {
         None => c.query("SELECT id, username FROM users WHERE role = 'super_admin' ORDER BY created_at LIMIT 1", ()).await?,
     };
     let Some(r) = rows.next().await? else {
-        return Err(AppError::NotFound(username.map_or("no super admin exists".into(), |u| format!("no user named '{u}'"))));
+        return Err(AppError::NotFound(
+            username.map_or("no super admin exists".into(), |u| {
+                format!("no user named '{u}'")
+            }),
+        ));
     };
     let (id, name) = (db::s(&r, 0)?, db::s(&r, 1)?);
 
-    let password: String = rand::thread_rng().sample_iter(Alphanumeric).take(24).map(char::from).collect();
+    let password: String = rand::thread_rng()
+        .sample_iter(Alphanumeric)
+        .take(24)
+        .map(char::from)
+        .collect();
     let hash = users::hash_pw(password.clone()).await?;
     let tx = c.transaction().await?;
-    tx.execute("UPDATE users SET password_hash = ?1, must_change_password = 1 WHERE id = ?2", params![hash, id.as_str()]).await?;
-    tx.execute("DELETE FROM sessions WHERE user_id = ?1", params![id.as_str()]).await?;
-    db::audit(&tx, "break-glass", "user.break_glass", Target::default(), None, Some(&json!({ "user": name }))).await?;
+    tx.execute(
+        "UPDATE users SET password_hash = ?1, must_change_password = 1 WHERE id = ?2",
+        params![hash, id.as_str()],
+    )
+    .await?;
+    tx.execute(
+        "DELETE FROM sessions WHERE user_id = ?1",
+        params![id.as_str()],
+    )
+    .await?;
+    db::audit(
+        &tx,
+        "break-glass",
+        "user.break_glass",
+        Target::default(),
+        None,
+        Some(&json!({ "user": name })),
+    )
+    .await?;
     tx.commit().await?;
 
     println!("Password for '{name}' reset. Temporary password (shown once): {password}");

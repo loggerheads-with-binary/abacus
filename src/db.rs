@@ -2,13 +2,15 @@
 
 use crate::{error::AppError, model::*};
 use chrono::Utc;
-use libsql::{Builder, Connection, Database, Row, params};
+use libsql::{Builder, Connection, Database, Row, Value, params};
 use std::time::Duration;
 
 /// `libsql://`, `http(s)://` -> remote (Turso / sqld, needs a token); anything else is a local file path.
 pub async fn open(url: &str, token: Option<String>) -> Result<Database, libsql::Error> {
     if url.starts_with("libsql://") || url.starts_with("http://") || url.starts_with("https://") {
-        Builder::new_remote(url.to_string(), token.unwrap_or_default()).build().await
+        Builder::new_remote(url.to_string(), token.unwrap_or_default())
+            .build()
+            .await
     } else {
         Builder::new_local(url).build().await
     }
@@ -45,13 +47,23 @@ pub fn kind_str(k: Kind) -> &'static str {
 }
 
 pub async fn exists(c: &Connection, table: &'static str, name: &str) -> Result<bool, AppError> {
-    let mut r = c.query(&format!("SELECT 1 FROM {table} WHERE name = ?1"), params![name]).await?;
+    let mut r = c
+        .query(
+            &format!("SELECT 1 FROM {table} WHERE name = ?1"),
+            params![name],
+        )
+        .await?;
     Ok(r.next().await?.is_some())
 }
 
 /// Usernames named as approvers of an environment. Unknown environments have none.
 pub async fn env_approvers(c: &Connection, env: &str) -> Result<Vec<String>, AppError> {
-    let mut rows = c.query("SELECT approvers FROM environments WHERE name = ?1", params![env]).await?;
+    let mut rows = c
+        .query(
+            "SELECT approvers FROM environments WHERE name = ?1",
+            params![env],
+        )
+        .await?;
     Ok(match rows.next().await? {
         Some(r) => serde_json::from_str(&s(&r, 0)?)?,
         None => vec![],
@@ -60,7 +72,12 @@ pub async fn env_approvers(c: &Connection, env: &str) -> Result<Vec<String>, App
 
 /// Approvals a promotion INTO this environment needs (0 = none). Unknown environments count as 0.
 pub async fn env_required(c: &Connection, env: &str) -> Result<i64, AppError> {
-    let mut rows = c.query("SELECT required_approvals FROM environments WHERE name = ?1", params![env]).await?;
+    let mut rows = c
+        .query(
+            "SELECT required_approvals FROM environments WHERE name = ?1",
+            params![env],
+        )
+        .await?;
     Ok(match rows.next().await? {
         Some(r) => r.get::<i64>(0)?,
         None => 0,
@@ -74,17 +91,35 @@ pub struct EnvRules {
     pub copy_from: Vec<String>,
 }
 pub async fn env_rules(c: &Connection, env: &str) -> Result<EnvRules, AppError> {
-    let mut rows = c.query("SELECT direct_writes, promotes_to, copy_from FROM environments WHERE name = ?1", params![env]).await?;
+    let mut rows = c
+        .query(
+            "SELECT direct_writes, promotes_to, copy_from FROM environments WHERE name = ?1",
+            params![env],
+        )
+        .await?;
     Ok(match rows.next().await? {
-        Some(r) => EnvRules { direct_writes: r.get::<i64>(0)? != 0, promotes_to: serde_json::from_str(&s(&r, 1)?)?, copy_from: serde_json::from_str(&s(&r, 2)?)? },
-        None => EnvRules { direct_writes: true, promotes_to: vec!["*".into()], copy_from: vec![] },
+        Some(r) => EnvRules {
+            direct_writes: r.get::<i64>(0)? != 0,
+            promotes_to: serde_json::from_str(&s(&r, 1)?)?,
+            copy_from: serde_json::from_str(&s(&r, 2)?)?,
+        },
+        None => EnvRules {
+            direct_writes: true,
+            promotes_to: vec!["*".into()],
+            copy_from: vec![],
+        },
     })
 }
 pub async fn get_flag(c: &Connection, ns: &str, key: &str) -> Result<Option<Flag>, AppError> {
     let mut rows = c
-        .query("SELECT kind, description, variants FROM flags WHERE namespace = ?1 AND flag_key = ?2", params![ns, key])
+        .query(
+            "SELECT kind, description, variants FROM flags WHERE namespace = ?1 AND flag_key = ?2",
+            params![ns, key],
+        )
         .await?;
-    let Some(r) = rows.next().await? else { return Ok(None) };
+    let Some(r) = rows.next().await? else {
+        return Ok(None);
+    };
     Ok(Some(Flag {
         namespace: ns.into(),
         key: key.into(),
@@ -94,14 +129,21 @@ pub async fn get_flag(c: &Connection, ns: &str, key: &str) -> Result<Option<Flag
     }))
 }
 
-pub async fn get_config(c: &Connection, ns: &str, key: &str, env: &str) -> Result<Option<(i64, EnvConfig)>, AppError> {
+pub async fn get_config(
+    c: &Connection,
+    ns: &str,
+    key: &str,
+    env: &str,
+) -> Result<Option<(i64, EnvConfig)>, AppError> {
     let mut rows = c
         .query(
             "SELECT version, config FROM flag_configs WHERE namespace = ?1 AND flag_key = ?2 AND env = ?3",
             params![ns, key, env],
         )
         .await?;
-    let Some(r) = rows.next().await? else { return Ok(None) };
+    let Some(r) = rows.next().await? else {
+        return Ok(None);
+    };
     Ok(Some((r.get::<i64>(0)?, serde_json::from_str(&s(&r, 1)?)?)))
 }
 
@@ -115,10 +157,13 @@ pub async fn save_config(
     expected: Option<i64>,
 ) -> Result<i64, AppError> {
     let cur = get_config(c, ns, key, env).await?.map(|(v, _)| v);
-    if let Some(e) = expected {
-        if cur.unwrap_or(0) != e {
-            return Err(AppError::Conflict(format!("version mismatch: current version is {}", cur.unwrap_or(0))));
-        }
+    if let Some(e) = expected
+        && cur.unwrap_or(0) != e
+    {
+        return Err(AppError::Conflict(format!(
+            "version mismatch: current version is {}",
+            cur.unwrap_or(0)
+        )));
     }
     let next = cur.unwrap_or(0) + 1;
     let json = serde_json::to_string(cfg)?;
@@ -141,7 +186,9 @@ pub async fn save_config(
         }
     };
     if n == 0 {
-        return Err(AppError::Conflict("config changed concurrently, retry".into()));
+        return Err(AppError::Conflict(
+            "config changed concurrently, retry".into(),
+        ));
     }
     Ok(next)
 }
@@ -175,6 +222,39 @@ pub async fn audit(
             nullable(old.as_deref()),
             nullable(new.as_deref())
         ],
+    )
+    .await?;
+    Ok(())
+}
+
+/// users.id of whoever created a flag. None when unknown (flags made before 0012, or by a key without an owner).
+pub async fn flag_created_by(
+    c: &Connection,
+    ns: &str,
+    key: &str,
+) -> Result<Option<String>, AppError> {
+    let mut rows = c
+        .query(
+            "SELECT created_by FROM flags WHERE namespace = ?1 AND flag_key = ?2",
+            params![ns, key],
+        )
+        .await?;
+    Ok(match rows.next().await? {
+        Some(r) => opt(&r, 0),
+        None => None,
+    })
+}
+
+/// Records who last changed a flag's configs, for update notifications.
+pub async fn touch_flag(
+    c: &Connection,
+    ns: &str,
+    key: &str,
+    by: Option<&str>,
+) -> Result<(), AppError> {
+    c.execute(
+        "UPDATE flags SET updated_by = ?1 WHERE namespace = ?2 AND flag_key = ?3",
+        params![by.map_or(Value::Null, |b| Value::Text(b.into())), ns, key],
     )
     .await?;
     Ok(())

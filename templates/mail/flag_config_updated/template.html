@@ -1,0 +1,6 @@
+{% extends "mail/_layout.html" %}
+{% block title %}Flag updated in Abacus{% endblock %}
+{% block heading %}Flag updated{% endblock %}
+{% block body %}
+<p style="margin:0;"><strong style="color:#1f1a3d;">{{ d.by }}</strong> updated <strong style="color:#4230a0;">{{ d.target() }}</strong>.</p>
+{% endblock %}

@@ -1,0 +1,6 @@
+{% extends "mail/_layout.html" %}
+{% block title %}Approve access {{ d.verb() }} in Abacus{% endblock %}
+{% block heading %}Approve access {{ d.verb() }}{% endblock %}
+{% block body %}
+<p style="margin:0;">Approve access for <strong style="color:#1f1a3d;">{{ d.user.username }}</strong> was {{ d.verb() }} by an admin. Promotions into approval-gated environments depend on this access.</p>
+{% endblock %}

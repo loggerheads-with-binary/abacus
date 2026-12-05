@@ -1,0 +1,3 @@
+{{ d.inviter.display_name() }} added {{ d.user.display_name() }} ({{ d.user.username }}{% if let Some(e) = d.user.email %}, {{ e }}{% endif %}) to Abacus. The new user received an invitation with a temporary password.
+
+Open Abacus: {{ url }}

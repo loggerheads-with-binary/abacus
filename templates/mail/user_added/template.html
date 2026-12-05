@@ -1,0 +1,6 @@
+{% extends "mail/_layout.html" %}
+{% block title %}User added to Abacus{% endblock %}
+{% block heading %}A new user was added{% endblock %}
+{% block body %}
+<p style="margin:0;">{{ d.inviter.display_name() }} added <strong style="color:#1f1a3d;">{{ d.user.display_name() }}</strong> ({{ d.user.username }}{% if let Some(e) = d.user.email %}, {{ e }}{% endif %}) to Abacus. The new user received an invitation with a temporary password.</p>
+{% endblock %}

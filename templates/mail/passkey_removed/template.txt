@@ -1,0 +1,3 @@
+The passkey named {{ d.name }} was removed from the account {{ d.user.username }}. If this was not you, contact an admin now.
+
+Open Abacus: {{ url }}

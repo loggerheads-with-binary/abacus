@@ -1,7 +1,7 @@
 //! Pure evaluation: (config, subject, attempt, now) -> variant. No I/O.
 
 use crate::model::*;
-use chrono::{DateTime, Datelike, Utc, Weekday};
+use chrono::{DateTime, Datelike, Utc};
 use rand::Rng;
 use sha2::{Digest, Sha256};
 use std::fmt;
@@ -55,7 +55,12 @@ fn pick(w: &[(String, f64)], p: f64) -> String {
         }
     }
     // float rounding: fall back to the last variant that can actually be chosen
-    w.iter().rev().find(|(_, x)| *x > 0.0).or(w.last()).map(|(v, _)| v.clone()).unwrap_or_default()
+    w.iter()
+        .rev()
+        .find(|(_, x)| *x > 0.0)
+        .or(w.last())
+        .map(|(v, _)| v.clone())
+        .unwrap_or_default()
 }
 
 fn weights(b: &[Bucket]) -> Vec<(String, f64)> {
@@ -65,18 +70,34 @@ fn weights(b: &[Bucket]) -> Vec<(String, f64)> {
 fn blend(a: &Phase, b: &Phase, now: DateTime<Utc>) -> Vec<(String, f64)> {
     let span = (b.at - a.at).num_milliseconds().max(1) as f64;
     let f = ((now - a.at).num_milliseconds() as f64 / span).clamp(0.0, 1.0);
-    let w = |p: &Phase, v: &str| p.buckets.iter().find(|x| x.variant == v).map_or(0.0, |x| x.weight);
+    let w = |p: &Phase, v: &str| {
+        p.buckets
+            .iter()
+            .find(|x| x.variant == v)
+            .map_or(0.0, |x| x.weight)
+    };
     let mut names: Vec<&str> = a.buckets.iter().map(|x| x.variant.as_str()).collect();
     for x in &b.buckets {
         if !names.contains(&x.variant.as_str()) {
             names.push(&x.variant);
         }
     }
-    names.into_iter().map(|v| (v.to_string(), w(a, v) + (w(b, v) - w(a, v)) * f)).collect()
+    names
+        .into_iter()
+        .map(|v| (v.to_string(), w(a, v) + (w(b, v) - w(a, v)) * f))
+        .collect()
 }
 
-pub fn evaluate(ns: &str, key: &str, cfg: &EnvConfig, ctx: &Ctx, now: DateTime<Utc>) -> Result<Outcome, EvalError> {
-    let out = |variant: String, reason: &'static str| -> Result<Outcome, EvalError> { Ok(Outcome { variant, reason }) };
+pub fn evaluate(
+    ns: &str,
+    key: &str,
+    cfg: &EnvConfig,
+    ctx: &Ctx,
+    now: DateTime<Utc>,
+) -> Result<Outcome, EvalError> {
+    let out = |variant: String, reason: &'static str| -> Result<Outcome, EvalError> {
+        Ok(Outcome { variant, reason })
+    };
     let off = || cfg.off_variant.clone().unwrap_or_else(|| "false".into());
     if !cfg.enabled {
         return out(off(), "disabled");
@@ -95,8 +116,15 @@ pub fn evaluate(ns: &str, key: &str, cfg: &EnvConfig, ctx: &Ctx, now: DateTime<U
 
     match &cfg.strategy {
         Strategy::Static { variant } => out(variant.clone(), "static"),
-        Strategy::Percentage { stickiness, buckets } => out(pick(&weights(buckets), point(stickiness)?), "percentage"),
-        Strategy::Phased { stickiness, ramp, steps } => {
+        Strategy::Percentage {
+            stickiness,
+            buckets,
+        } => out(pick(&weights(buckets), point(stickiness)?), "percentage"),
+        Strategy::Phased {
+            stickiness,
+            ramp,
+            steps,
+        } => {
             let Some(i) = steps.iter().rposition(|s| s.at <= now) else {
                 return out(off(), "before_first_phase");
             };
@@ -116,7 +144,14 @@ pub fn evaluate(ns: &str, key: &str, cfg: &EnvConfig, ctx: &Ctx, now: DateTime<U
             // every variant once, in its own stable order; heavier variants tend to come earlier.
             let mut order: Vec<(f64, &Weighted)> = variants
                 .iter()
-                .map(|w| (unit(&salt, &[id, &w.variant]).max(f64::MIN_POSITIVE).powf(1.0 / w.weight), w))
+                .map(|w| {
+                    (
+                        unit(&salt, &[id, &w.variant])
+                            .max(f64::MIN_POSITIVE)
+                            .powf(1.0 / w.weight),
+                        w,
+                    )
+                })
                 .collect();
             order.sort_by(|a, b| b.0.total_cmp(&a.0));
             let n = attempt as usize;
@@ -129,20 +164,40 @@ pub fn evaluate(ns: &str, key: &str, cfg: &EnvConfig, ctx: &Ctx, now: DateTime<U
                 After::Last => order[order.len() - 1].1.variant.clone(),
                 After::Random => {
                     let total: f64 = variants.iter().map(|w| w.weight).sum();
-                    let w: Vec<_> = variants.iter().map(|w| (w.variant.clone(), w.weight)).collect();
+                    let w: Vec<_> = variants
+                        .iter()
+                        .map(|w| (w.variant.clone(), w.weight))
+                        .collect();
                     pick(&w, rand::thread_rng().r#gen::<f64>() * total)
                 }
             };
             out(v, "rotation_exhausted")
         }
-        Strategy::Window { variant, default, from, to, timezone, days } => {
-            let tz: chrono_tz::Tz = timezone.parse().map_err(|_| EvalError::Invalid(format!("unknown timezone '{timezone}'")))?;
+        Strategy::Window {
+            variant,
+            default,
+            from,
+            to,
+            timezone,
+            days,
+        } => {
+            let tz: chrono_tz::Tz = timezone
+                .parse()
+                .map_err(|_| EvalError::Invalid(format!("unknown timezone '{timezone}'")))?;
             let local = now.with_timezone(&tz);
             let t = local.time();
             let wraps = from > to;
-            let inside = if wraps { t >= *from || t < *to } else { t >= *from && t < *to };
+            let inside = if wraps {
+                t >= *from || t < *to
+            } else {
+                t >= *from && t < *to
+            };
             // the early-morning part of a wrapping window belongs to the day it started on
-            let start_day = if wraps && t < *to { local.weekday().pred() } else { local.weekday() };
+            let start_day = if wraps && t < *to {
+                local.weekday().pred()
+            } else {
+                local.weekday()
+            };
             if inside && (days.is_empty() || days.contains(&start_day)) {
                 out(variant.clone(), "window")
             } else {
@@ -150,7 +205,11 @@ pub fn evaluate(ns: &str, key: &str, cfg: &EnvConfig, ctx: &Ctx, now: DateTime<U
             }
         }
         Strategy::Scheduled { default, changes } => {
-            let v = changes.iter().rev().find(|c| c.at <= now).map_or(default, |c| &c.variant);
+            let v = changes
+                .iter()
+                .rev()
+                .find(|c| c.at <= now)
+                .map_or(default, |c| &c.variant);
             out(v.clone(), "scheduled")
         }
     }
@@ -159,21 +218,49 @@ pub fn evaluate(ns: &str, key: &str, cfg: &EnvConfig, ctx: &Ctx, now: DateTime<U
 #[cfg(test)]
 mod tests {
     use super::*;
-    use chrono::Duration;
+    use chrono::{Duration, Weekday};
 
     fn cfg(strategy: Strategy) -> EnvConfig {
-        EnvConfig { enabled: true, off_variant: None, salt: Some("s".into()), strategy, overrides: Default::default() }
+        EnvConfig {
+            enabled: true,
+            off_variant: None,
+            salt: Some("s".into()),
+            strategy,
+            overrides: Default::default(),
+        }
     }
     fn b(v: &[(&str, f64)]) -> Vec<Bucket> {
-        v.iter().map(|(a, w)| Bucket { variant: a.to_string(), weight: *w }).collect()
+        v.iter()
+            .map(|(a, w)| Bucket {
+                variant: a.to_string(),
+                weight: *w,
+            })
+            .collect()
     }
-    fn ev(c: &EnvConfig, id: Option<&str>, attempt: Option<u32>, now: DateTime<Utc>) -> Result<Outcome, EvalError> {
-        evaluate("default", "f", c, &Ctx { subject_id: id, attempt }, now)
+    fn ev(
+        c: &EnvConfig,
+        id: Option<&str>,
+        attempt: Option<u32>,
+        now: DateTime<Utc>,
+    ) -> Result<Outcome, EvalError> {
+        evaluate(
+            "default",
+            "f",
+            c,
+            &Ctx {
+                subject_id: id,
+                attempt,
+            },
+            now,
+        )
     }
 
     #[test]
     fn percentage_is_sticky_and_balanced() {
-        let c = cfg(Strategy::Percentage { stickiness: Stickiness::Id, buckets: b(&[("A", 50.0), ("B", 50.0)]) });
+        let c = cfg(Strategy::Percentage {
+            stickiness: Stickiness::Id,
+            buckets: b(&[("A", 50.0), ("B", 50.0)]),
+        });
         let now = Utc::now();
         let mut a = 0;
         for i in 0..10_000 {
@@ -187,10 +274,19 @@ mod tests {
 
     #[test]
     fn random_stickiness_needs_no_id_but_id_does() {
-        let r = cfg(Strategy::Percentage { stickiness: Stickiness::Random, buckets: b(&[("A", 50.0), ("B", 50.0)]) });
+        let r = cfg(Strategy::Percentage {
+            stickiness: Stickiness::Random,
+            buckets: b(&[("A", 50.0), ("B", 50.0)]),
+        });
         assert!(ev(&r, None, None, Utc::now()).is_ok());
-        let s = cfg(Strategy::Percentage { stickiness: Stickiness::Id, buckets: b(&[("A", 50.0), ("B", 50.0)]) });
-        assert!(matches!(ev(&s, None, None, Utc::now()), Err(EvalError::Missing("subject_id"))));
+        let s = cfg(Strategy::Percentage {
+            stickiness: Stickiness::Id,
+            buckets: b(&[("A", 50.0), ("B", 50.0)]),
+        });
+        assert!(matches!(
+            ev(&s, None, None, Utc::now()),
+            Err(EvalError::Missing("subject_id"))
+        ));
     }
 
     #[test]
@@ -200,15 +296,24 @@ mod tests {
             stickiness: Stickiness::Id,
             ramp: Ramp::Step,
             steps: vec![
-                Phase { at: t - Duration::hours(1), buckets: b(&[("true", 25.0), ("false", 75.0)]) },
-                Phase { at: t + Duration::hours(1), buckets: b(&[("true", 50.0), ("false", 50.0)]) },
+                Phase {
+                    at: t - Duration::hours(1),
+                    buckets: b(&[("true", 25.0), ("false", 75.0)]),
+                },
+                Phase {
+                    at: t + Duration::hours(1),
+                    buckets: b(&[("true", 50.0), ("false", 50.0)]),
+                },
             ],
         });
         let (mut first, mut second) = (0, 0);
         for i in 0..10_000 {
             let id = format!("u{i}");
             let v1 = ev(&c, Some(&id), None, t).unwrap().variant == "true";
-            let v2 = ev(&c, Some(&id), None, t + Duration::hours(2)).unwrap().variant == "true";
+            let v2 = ev(&c, Some(&id), None, t + Duration::hours(2))
+                .unwrap()
+                .variant
+                == "true";
             assert!(!v1 || v2, "{id} left the rollout when it grew");
             first += v1 as i32;
             second += v2 as i32;
@@ -217,7 +322,10 @@ mod tests {
         assert!((4700..5300).contains(&second), "phase 2 {second}");
         // before the first phase starts: off variant
         let early = ev(&c, Some("u1"), None, t - Duration::hours(2)).unwrap();
-        assert_eq!((early.variant.as_str(), early.reason), ("false", "before_first_phase"));
+        assert_eq!(
+            (early.variant.as_str(), early.reason),
+            ("false", "before_first_phase")
+        );
     }
 
     #[test]
@@ -227,18 +335,37 @@ mod tests {
             stickiness: Stickiness::Id,
             ramp: Ramp::Linear,
             steps: vec![
-                Phase { at: t, buckets: b(&[("true", 25.0), ("false", 75.0)]) },
-                Phase { at: t + Duration::hours(2), buckets: b(&[("true", 50.0), ("false", 50.0)]) },
+                Phase {
+                    at: t,
+                    buckets: b(&[("true", 25.0), ("false", 75.0)]),
+                },
+                Phase {
+                    at: t + Duration::hours(2),
+                    buckets: b(&[("true", 50.0), ("false", 50.0)]),
+                },
             ],
         });
-        let n = (0..20_000).filter(|i| ev(&c, Some(&format!("u{i}")), None, t + Duration::hours(1)).unwrap().variant == "true").count();
+        let n = (0..20_000)
+            .filter(|i| {
+                ev(&c, Some(&format!("u{i}")), None, t + Duration::hours(1))
+                    .unwrap()
+                    .variant
+                    == "true"
+            })
+            .count();
         assert!((7300..7700).contains(&n), "expected ~37.5%, got {n}/20000"); // 37.5% of 20000 = 7500
     }
 
     #[test]
     fn rotation_walks_all_variants_then_follows_after() {
         let vs = |a| Strategy::Rotation {
-            variants: ["A", "B", "C"].iter().map(|v| Weighted { variant: v.to_string(), weight: 1.0 }).collect(),
+            variants: ["A", "B", "C"]
+                .iter()
+                .map(|v| Weighted {
+                    variant: v.to_string(),
+                    weight: 1.0,
+                })
+                .collect(),
             after: a,
         };
         let now = Utc::now();
@@ -246,7 +373,9 @@ mod tests {
         let mut firsts = std::collections::HashMap::new();
         for i in 0..300 {
             let id = format!("u{i}");
-            let seq: Vec<_> = (1..=4).map(|a| ev(&c, Some(&id), Some(a), now).unwrap().variant).collect();
+            let seq: Vec<_> = (1..=4)
+                .map(|a| ev(&c, Some(&id), Some(a), now).unwrap().variant)
+                .collect();
             let mut set = seq[..3].to_vec();
             set.sort();
             assert_eq!(set, ["A", "B", "C"], "{id}: {seq:?}");
@@ -256,8 +385,14 @@ mod tests {
         assert!(firsts.values().all(|n| (60..140).contains(n)), "{firsts:?}"); // starting point is spread out
         let r = ev(&cfg(vs(After::Random)), Some("u1"), Some(4), now).unwrap();
         assert_eq!(r.reason, "rotation_exhausted");
-        assert!(matches!(ev(&c, Some("u1"), None, now), Err(EvalError::Missing("attempt"))));
-        assert!(matches!(ev(&c, Some("u1"), Some(0), now), Err(EvalError::Invalid(_))));
+        assert!(matches!(
+            ev(&c, Some("u1"), None, now),
+            Err(EvalError::Missing("attempt"))
+        ));
+        assert!(matches!(
+            ev(&c, Some("u1"), Some(0), now),
+            Err(EvalError::Invalid(_))
+        ));
     }
 
     #[test]
@@ -282,11 +417,35 @@ mod tests {
         assert_eq!(v(&day, "2026-01-01T14:30:00Z"), "false");
         // wraps midnight, UTC
         let night = win("22:00", "06:00", "UTC", vec![]);
-        assert_eq!((v(&night, "2026-01-01T23:00:00Z"), v(&night, "2026-01-02T03:00:00Z"), v(&night, "2026-01-01T12:00:00Z")), ("true".into(), "true".into(), "false".into()));
+        assert_eq!(
+            (
+                v(&night, "2026-01-01T23:00:00Z"),
+                v(&night, "2026-01-02T03:00:00Z"),
+                v(&night, "2026-01-01T12:00:00Z")
+            ),
+            ("true".into(), "true".into(), "false".into())
+        );
         // weekdays: 2026-01-01 is a Thursday
-        assert_eq!(v(&win("08:00", "20:00", "UTC", vec![Weekday::Thu]), "2026-01-01T10:00:00Z"), "true");
-        assert_eq!(v(&win("08:00", "20:00", "UTC", vec![Weekday::Mon]), "2026-01-01T10:00:00Z"), "false");
-        assert_eq!(ev(&day, None, None, at("2026-01-01T03:00:00Z")).unwrap().reason, "window");
+        assert_eq!(
+            v(
+                &win("08:00", "20:00", "UTC", vec![Weekday::Thu]),
+                "2026-01-01T10:00:00Z"
+            ),
+            "true"
+        );
+        assert_eq!(
+            v(
+                &win("08:00", "20:00", "UTC", vec![Weekday::Mon]),
+                "2026-01-01T10:00:00Z"
+            ),
+            "false"
+        );
+        assert_eq!(
+            ev(&day, None, None, at("2026-01-01T03:00:00Z"))
+                .unwrap()
+                .reason,
+            "window"
+        );
     }
 
     #[test]
@@ -295,19 +454,37 @@ mod tests {
         let c = cfg(Strategy::Scheduled {
             default: "true".into(),
             changes: vec![
-                Change { at: t + Duration::hours(1), variant: "false".into() },
-                Change { at: t + Duration::hours(2), variant: "true".into() },
+                Change {
+                    at: t + Duration::hours(1),
+                    variant: "false".into(),
+                },
+                Change {
+                    at: t + Duration::hours(2),
+                    variant: "true".into(),
+                },
             ],
         });
-        let at = |h| ev(&c, None, None, t + Duration::minutes(h)).unwrap().variant;
-        assert_eq!((at(0), at(61), at(121)), ("true".into(), "false".into(), "true".into()));
+        let at = |h| {
+            ev(&c, None, None, t + Duration::minutes(h))
+                .unwrap()
+                .variant
+        };
+        assert_eq!(
+            (at(0), at(61), at(121)),
+            ("true".into(), "false".into(), "true".into())
+        );
     }
 
     #[test]
     fn disabled_and_overrides() {
-        let mut c = cfg(Strategy::Static { variant: "true".into() });
+        let mut c = cfg(Strategy::Static {
+            variant: "true".into(),
+        });
         c.overrides.insert("vip".into(), "false".into());
-        assert_eq!(ev(&c, Some("vip"), None, Utc::now()).unwrap().reason, "override");
+        assert_eq!(
+            ev(&c, Some("vip"), None, Utc::now()).unwrap().reason,
+            "override"
+        );
         assert_eq!(ev(&c, None, None, Utc::now()).unwrap().variant, "true");
         c.enabled = false;
         let o = ev(&c, Some("x"), None, Utc::now()).unwrap();

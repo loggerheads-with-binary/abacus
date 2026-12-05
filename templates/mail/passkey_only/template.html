@@ -1,0 +1,6 @@
+{% extends "mail/_layout.html" %}
+{% block title %}Your Abacus account now signs in with passkeys only{% endblock %}
+{% block heading %}Passkey-only sign-in is on{% endblock %}
+{% block body %}
+<p style="margin:0;">The account <strong style="color:#1f1a3d;">{{ d.user.username }}</strong> no longer has a password. Sign in with a passkey from now on. If you did not do this, contact an admin now.</p>
+{% endblock %}

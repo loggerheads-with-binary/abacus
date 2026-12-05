@@ -7,6 +7,7 @@ use crate::{
     db::{self, Target},
     error::AppError,
     model::valid_name,
+    notice::{self, Notice, Resource},
 };
 use axum::{
     Json, Router,
@@ -22,7 +23,10 @@ use std::collections::HashMap;
 const MAX_PER_FLAG: usize = 10;
 
 pub fn routes() -> Router<AppState> {
-    Router::new().route("/v1/tags", get(list)).route("/v1/tags/:name", put(upsert)).route("/v1/namespaces/:ns/flags/:key/tags", put(set_flag_tags))
+    Router::new()
+        .route("/v1/tags", get(list))
+        .route("/v1/tags/:name", put(upsert))
+        .route("/v1/namespaces/:ns/flags/:key/tags", put(set_flag_tags))
 }
 
 /// Sorted, deduplicated, validated tag names.
@@ -40,19 +44,48 @@ pub fn clean(tags: &[String]) -> Result<Vec<String>, AppError> {
 }
 
 /// Stores the tag set of a flag (replacing the old one). Creates unknown tags.
-pub async fn set(c: &Connection, ns: &str, key: &str, tags: &[String], creator: Option<&str>) -> Result<Vec<String>, AppError> {
+pub async fn set(
+    c: &Connection,
+    ns: &str,
+    key: &str,
+    tags: &[String],
+    creator: Option<&str>,
+) -> Result<Vec<String>, AppError> {
     let t = clean(tags)?;
-    c.execute("DELETE FROM flag_tags WHERE namespace = ?1 AND flag_key = ?2", params![ns, key]).await?;
+    c.execute(
+        "DELETE FROM flag_tags WHERE namespace = ?1 AND flag_key = ?2",
+        params![ns, key],
+    )
+    .await?;
     for x in &t {
-        c.execute("INSERT OR IGNORE INTO tags(name, created_by) VALUES (?1, ?2)", params![x.as_str(), creator.map_or(libsql::Value::Null, |u| libsql::Value::Text(u.into()))]).await?;
-        c.execute("INSERT INTO flag_tags(namespace, flag_key, tag) VALUES (?1,?2,?3)", params![ns, key, x.as_str()]).await?;
+        c.execute(
+            "INSERT OR IGNORE INTO tags(name, created_by) VALUES (?1, ?2)",
+            params![
+                x.as_str(),
+                creator.map_or(libsql::Value::Null, |u| libsql::Value::Text(u.into()))
+            ],
+        )
+        .await?;
+        c.execute(
+            "INSERT INTO flag_tags(namespace, flag_key, tag) VALUES (?1,?2,?3)",
+            params![ns, key, x.as_str()],
+        )
+        .await?;
     }
     Ok(t)
 }
 
 /// flag key -> tags, for one namespace.
-pub async fn for_namespace(c: &Connection, ns: &str) -> Result<HashMap<String, Vec<String>>, AppError> {
-    let mut rows = c.query("SELECT flag_key, tag FROM flag_tags WHERE namespace = ?1 ORDER BY tag", params![ns]).await?;
+pub async fn for_namespace(
+    c: &Connection,
+    ns: &str,
+) -> Result<HashMap<String, Vec<String>>, AppError> {
+    let mut rows = c
+        .query(
+            "SELECT flag_key, tag FROM flag_tags WHERE namespace = ?1 ORDER BY tag",
+            params![ns],
+        )
+        .await?;
     let mut m: HashMap<String, Vec<String>> = HashMap::new();
     while let Some(r) = rows.next().await? {
         m.entry(db::s(&r, 0)?).or_default().push(db::s(&r, 1)?);
@@ -83,7 +116,12 @@ struct Colour {
 }
 
 /// Creates the tag or changes its colour.
-async fn upsert(State(s): State<AppState>, h: HeaderMap, Path(name): Path<String>, Json(b): Json<Colour>) -> R {
+async fn upsert(
+    State(s): State<AppState>,
+    h: HeaderMap,
+    Path(name): Path<String>,
+    Json(b): Json<Colour>,
+) -> R {
     let p = authenticate(&s, &h).await?;
     if !valid_name(&name) {
         return Err(bad("tag must be 1-64 chars of a-z 0-9 - _ ."));
@@ -91,18 +129,67 @@ async fn upsert(State(s): State<AppState>, h: HeaderMap, Path(name): Path<String
     let color = b.color.filter(|c| !c.is_empty());
     check_color(&color)?;
     let c = db::connect(&s.db).await?;
-    let mut rows = c.query("SELECT created_by FROM tags WHERE name = ?1", params![name.as_str()]).await?;
-    let color_v = color.clone().map_or(libsql::Value::Null, libsql::Value::Text);
-    match rows.next().await? {
-        Some(r) if !may_edit(&p, db::opt(&r, 0).as_deref()) => return Err(AppError::Denied("only the tag's creator or an admin can change it".into())),
-        Some(_) => c.execute("UPDATE tags SET color = ?1 WHERE name = ?2", params![color_v, name.as_str()]).await?,
+    let mut rows = c
+        .query(
+            "SELECT created_by FROM tags WHERE name = ?1",
+            params![name.as_str()],
+        )
+        .await?;
+    let color_v = color
+        .clone()
+        .map_or(libsql::Value::Null, libsql::Value::Text);
+    let me = p
+        .owner_id
+        .clone()
+        .map_or(libsql::Value::Null, libsql::Value::Text);
+    let (created, created_by) = match rows.next().await? {
+        Some(r) if !may_edit(&p, db::opt(&r, 0).as_deref()) => {
+            return Err(AppError::Denied(
+                "only the tag's creator or an admin can change it".into(),
+            ));
+        }
+        Some(r) => {
+            c.execute(
+                "UPDATE tags SET color = ?1, updated_by = ?2 WHERE name = ?3",
+                params![color_v, me, name.as_str()],
+            )
+            .await?;
+            (false, db::opt(&r, 0))
+        }
         None if p.perms.write => {
-            c.execute("INSERT INTO tags(name, color, created_by) VALUES (?1, ?2, ?3)", params![name.as_str(), color_v, p.owner_id.clone().map_or(libsql::Value::Null, libsql::Value::Text)]).await?
+            c.execute(
+                "INSERT INTO tags(name, color, created_by) VALUES (?1, ?2, ?3)",
+                params![name.as_str(), color_v, me.clone()],
+            )
+            .await?;
+            (true, p.owner_id.clone())
         }
         None => return Err(AppError::Forbidden),
     };
     drop(rows);
-    db::audit(&c, &p.actor, "tag.update", Target::default(), None, Some(&json!({ "tag": name, "color": color }))).await?;
+    db::audit(
+        &c,
+        &p.actor,
+        "tag.update",
+        Target::default(),
+        None,
+        Some(&json!({ "tag": name, "color": color })),
+    )
+    .await?;
+    notice::send(
+        &s,
+        &c,
+        Notice::ResourceSaved(Resource {
+            kind: "tag",
+            name: name.clone(),
+            scope: None,
+            created,
+            by: p.actor.clone(),
+            by_id: p.owner_id.clone(),
+            created_by,
+        }),
+    )
+    .await;
     Ok(Json(json!({ "name": name, "color": color })))
 }
 
@@ -111,7 +198,12 @@ struct SetTags {
     tags: Vec<String>,
 }
 
-async fn set_flag_tags(State(s): State<AppState>, h: HeaderMap, Path((ns, key)): Path<(String, String)>, Json(b): Json<SetTags>) -> R {
+async fn set_flag_tags(
+    State(s): State<AppState>,
+    h: HeaderMap,
+    Path((ns, key)): Path<(String, String)>,
+    Json(b): Json<SetTags>,
+) -> R {
     let p = authenticate(&s, &h).await?;
     if !p.can_write(&ns, None) {
         return Err(AppError::Forbidden);
@@ -121,9 +213,24 @@ async fn set_flag_tags(State(s): State<AppState>, h: HeaderMap, Path((ns, key)):
         return Err(AppError::NotFound("flag not found".into()));
     }
     let tx = c.transaction().await?;
-    let before = for_namespace(&tx, &ns).await?.remove(&key).unwrap_or_default();
+    let before = for_namespace(&tx, &ns)
+        .await?
+        .remove(&key)
+        .unwrap_or_default();
     let tags = set(&tx, &ns, &key, &b.tags, p.owner_id.as_deref()).await?;
-    db::audit(&tx, &p.actor, "flag.tags", Target { ns: Some(&ns), flag: Some(&key), env: None }, Some(&json!(before)), Some(&json!(tags))).await?;
+    db::audit(
+        &tx,
+        &p.actor,
+        "flag.tags",
+        Target {
+            ns: Some(&ns),
+            flag: Some(&key),
+            env: None,
+        },
+        Some(&json!(before)),
+        Some(&json!(tags)),
+    )
+    .await?;
     tx.commit().await?;
     Ok(Json(json!({ "tags": tags })))
 }
@@ -135,7 +242,10 @@ mod tests {
     #[test]
     fn clean_sorts_dedups_and_validates() {
         let v = |x: &[&str]| x.iter().map(|s| s.to_string()).collect::<Vec<_>>();
-        assert_eq!(clean(&v(&["release", "backend", "release"])).unwrap(), v(&["backend", "release"]));
+        assert_eq!(
+            clean(&v(&["release", "backend", "release"])).unwrap(),
+            v(&["backend", "release"])
+        );
         assert!(clean(&v(&["Has Space"])).is_err());
         assert!(clean(&(0..11).map(|i| format!("t{i}")).collect::<Vec<_>>()).is_err());
     }

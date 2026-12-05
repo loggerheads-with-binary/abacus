@@ -1,0 +1,5 @@
+{{ d.by }} approved the promotion of {{ d.flags_text() }} from {{ d.from }} to {{ d.to }} in {{ d.ns }}. The changes are applied.
+
+Reason: {{ d.reason }}
+
+Open Abacus: {{ url }}

@@ -1,0 +1,5 @@
+{{ d.by }} asks for approval to promote {{ d.flags_text() }} from {{ d.from }} to {{ d.to }} in {{ d.ns }}.
+
+Reason: {{ d.reason }}
+
+Review it in Abacus and approve or reject it: {{ url }}

@@ -1,0 +1,3 @@
+A passkey named {{ d.name }} was added to the account {{ d.user.username }}. If this was not you, contact an admin now.
+
+Open Abacus: {{ url }}

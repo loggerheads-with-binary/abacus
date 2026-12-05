@@ -7,6 +7,7 @@ use crate::{
     auth::*,
     db::{self, Target},
     error::AppError,
+    notice::{self, ApiKey, Notice},
     users::check_list,
 };
 use axum::{
@@ -20,7 +21,9 @@ use serde::Deserialize;
 use serde_json::json;
 
 pub fn routes() -> Router<AppState> {
-    Router::new().route("/v1/keys", post(create_key).get(list_keys)).route("/v1/keys/:id", delete(revoke_key))
+    Router::new()
+        .route("/v1/keys", post(create_key).get(list_keys))
+        .route("/v1/keys/:id", delete(revoke_key))
 }
 
 #[derive(Deserialize)]
@@ -43,7 +46,9 @@ async fn create_key(State(s): State<AppState>, h: HeaderMap, Json(b): Json<NewKe
     if b.name.trim().is_empty() || b.name.len() > 64 {
         return Err(bad("name must be 1-64 characters"));
     }
-    let environments = b.environments.unwrap_or_else(|| p.perms.environments.clone());
+    let environments = b
+        .environments
+        .unwrap_or_else(|| p.perms.environments.clone());
     if b.namespaces.is_empty() || environments.is_empty() {
         return Err(bad("namespaces and environments must not be empty"));
     }
@@ -53,9 +58,21 @@ async fn create_key(State(s): State<AppState>, h: HeaderMap, Json(b): Json<NewKe
     let edit_environments = b.edit_environments.unwrap_or_else(|| environments.clone());
     check_list("edit_namespaces", &edit_namespaces)?;
     check_list("edit_environments", &edit_environments)?;
-    let perms = Perms { namespaces: b.namespaces, environments, edit_namespaces, edit_environments, write: b.write, approval_envs: p.perms.approval_envs.clone(), add_users: false, delete_users: false, approve: false };
+    let perms = Perms {
+        namespaces: b.namespaces,
+        environments,
+        edit_namespaces,
+        edit_environments,
+        write: b.write,
+        approval_envs: p.perms.approval_envs.clone(),
+        add_users: false,
+        delete_users: false,
+        approve: false,
+    };
     if !perms.is_subset_of(&p.perms) {
-        return Err(AppError::Denied("an API key cannot have more access than you do".into()));
+        return Err(AppError::Denied(
+            "an API key cannot have more access than you do".into(),
+        ));
     }
     let (id, token) = (uuid::Uuid::new_v4().to_string(), new_token("abk_"));
     let c = db::connect(&s.db).await?;
@@ -77,9 +94,30 @@ async fn create_key(State(s): State<AppState>, h: HeaderMap, Json(b): Json<NewKe
         ],
     )
     .await?;
-    db::audit(&c, &p.actor, "key.create", Target::default(), None, Some(&json!({ "id": id, "name": b.name, "permissions": perms }))).await?;
+    db::audit(
+        &c,
+        &p.actor,
+        "key.create",
+        Target::default(),
+        None,
+        Some(&json!({ "id": id, "name": b.name, "permissions": perms })),
+    )
+    .await?;
+    notice::send(
+        &s,
+        &c,
+        Notice::ApiKeyChanged(ApiKey {
+            name: b.name.clone(),
+            action: "created",
+            by: p.actor.clone(),
+            owner_id: Some(me.id.clone()),
+        }),
+    )
+    .await;
     // the token is shown exactly once; only its hash is stored
-    Ok(Json(json!({ "id": id, "name": b.name, "token": token, "permissions": perms })))
+    Ok(Json(
+        json!({ "id": id, "name": b.name, "token": token, "permissions": perms }),
+    ))
 }
 
 async fn list_keys(State(s): State<AppState>, h: HeaderMap) -> R {
@@ -114,12 +152,41 @@ async fn revoke_key(State(s): State<AppState>, h: HeaderMap, Path(id): Path<Stri
     let p = authenticate(&s, &h).await?;
     let me = p.user()?;
     let c = db::connect(&s.db).await?;
-    let n = c
-        .execute("UPDATE api_keys SET revoked = 1 WHERE id = ?1 AND (?2 OR created_by = ?3)", params![id.as_str(), p.admin as i64, me.id.as_str()])
+    let mut rows = c
+        .query(
+            "SELECT name, created_by FROM api_keys WHERE id = ?1 AND (?2 OR created_by = ?3)",
+            params![id.as_str(), p.admin as i64, me.id.as_str()],
+        )
         .await?;
-    if n == 0 {
+    let Some(r) = rows.next().await? else {
         return Err(AppError::NotFound("key not found".into()));
-    }
-    db::audit(&c, &p.actor, "key.revoke", Target::default(), None, Some(&json!({ "id": id }))).await?;
+    };
+    let (name, owner) = (db::s(&r, 0)?, db::opt(&r, 1));
+    drop(rows);
+    c.execute(
+        "UPDATE api_keys SET revoked = 1 WHERE id = ?1",
+        params![id.as_str()],
+    )
+    .await?;
+    db::audit(
+        &c,
+        &p.actor,
+        "key.revoke",
+        Target::default(),
+        None,
+        Some(&json!({ "id": id })),
+    )
+    .await?;
+    notice::send(
+        &s,
+        &c,
+        Notice::ApiKeyChanged(ApiKey {
+            name,
+            action: "revoked",
+            by: p.actor.clone(),
+            owner_id: owner,
+        }),
+    )
+    .await;
     Ok(Json(json!({ "revoked": id })))
 }

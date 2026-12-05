@@ -1,0 +1,3 @@
+{{ d.by }} {{ d.verb() }} {{ d.label() }}.
+
+Open Abacus: {{ url }}

@@ -1,0 +1,5 @@
+{{ d.by }} {{ d.outcome }} the promotion of {{ d.flags_text() }} from {{ d.from }} to {{ d.to }} in {{ d.ns }}. Nothing was applied.
+
+Reason: {{ d.reason }}
+
+Open Abacus: {{ url }}

@@ -41,7 +41,8 @@ pub fn covers(list: &[String], x: &str) -> bool {
 }
 
 fn list_subset(child: &[String], parent: &[String]) -> bool {
-    parent.iter().any(|x| x == "*") || (!child.iter().any(|x| x == "*") && child.iter().all(|x| parent.contains(x)))
+    parent.iter().any(|x| x == "*")
+        || (!child.iter().any(|x| x == "*") && child.iter().all(|x| parent.contains(x)))
 }
 
 pub fn rank(role: &str) -> u8 {
@@ -71,7 +72,17 @@ pub struct Perms {
 
 impl Perms {
     pub fn full() -> Self {
-        Perms { namespaces: vec!["*".into()], environments: vec!["*".into()], edit_namespaces: vec!["*".into()], edit_environments: vec!["*".into()], write: true, approval_envs: vec![], add_users: true, delete_users: true, approve: true }
+        Perms {
+            namespaces: vec!["*".into()],
+            environments: vec!["*".into()],
+            edit_namespaces: vec!["*".into()],
+            edit_environments: vec!["*".into()],
+            write: true,
+            approval_envs: vec![],
+            add_users: true,
+            delete_users: true,
+            approve: true,
+        }
     }
 
     /// "permissions <= parent": nothing the parent lacks, and no escape from the parent's approval requirements.
@@ -105,6 +116,10 @@ pub struct UserRow {
 }
 
 impl UserRow {
+    /// Full name when set, otherwise the username.
+    pub fn display_name(&self) -> &str {
+        self.name.as_deref().unwrap_or(&self.username)
+    }
     pub fn rank(&self) -> u8 {
         rank(&self.role)
     }
@@ -125,14 +140,23 @@ impl UserRow {
 /// Gravatar wants the MD5 of the trimmed, lowercased address. `d=mp` is the generic silhouette
 /// for addresses without an image, so the page never shows a broken image.
 pub fn gravatar_url(email: &str) -> String {
-    format!("https://www.gravatar.com/avatar/{:x}?s=160&d=mp", md5::compute(email.trim().to_lowercase()))
+    format!(
+        "https://www.gravatar.com/avatar/{:x}?s=160&d=mp",
+        md5::compute(email.trim().to_lowercase())
+    )
 }
 
 /// Returns the normalised (trimmed, lowercased) address, or None if it doesn't look like one.
 pub fn normalize_email(raw: &str) -> Option<String> {
     let e = raw.trim().to_lowercase();
     let (local, domain) = e.split_once('@')?;
-    let ok = e.len() <= 254 && !local.is_empty() && domain.contains('.') && !domain.starts_with('.') && !domain.ends_with('.') && !e.contains(char::is_whitespace) && !domain.contains('@');
+    let ok = e.len() <= 254
+        && !local.is_empty()
+        && domain.contains('.')
+        && !domain.starts_with('.')
+        && !domain.ends_with('.')
+        && !e.contains(char::is_whitespace)
+        && !domain.contains('@');
     ok.then_some(e)
 }
 
@@ -143,7 +167,10 @@ pub fn user_from_row(r: &Row) -> Result<UserRow, AppError> {
     let approve = r.get::<i64>(15)? != 0;
     // admin / super_admin hold every permission regardless of the stored columns, except `approve`, which stays revocable
     let perms = if rank(&role) > 0 {
-        Perms { approve, ..Perms::full() }
+        Perms {
+            approve,
+            ..Perms::full()
+        }
     } else {
         Perms {
             namespaces: serde_json::from_str(&db::s(r, 3)?)?,
@@ -172,8 +199,17 @@ pub fn user_from_row(r: &Row) -> Result<UserRow, AppError> {
     })
 }
 
-pub async fn find_user(c: &Connection, col: &'static str, val: &str) -> Result<Option<UserRow>, AppError> {
-    let mut rows = c.query(&format!("SELECT {USER_COLS} FROM users WHERE {col} = ?1"), params![val]).await?;
+pub async fn find_user(
+    c: &Connection,
+    col: &'static str,
+    val: &str,
+) -> Result<Option<UserRow>, AppError> {
+    let mut rows = c
+        .query(
+            &format!("SELECT {USER_COLS} FROM users WHERE {col} = ?1"),
+            params![val],
+        )
+        .await?;
     match rows.next().await? {
         Some(r) => Ok(Some(user_from_row(&r)?)),
         None => Ok(None),
@@ -194,24 +230,38 @@ pub struct Principal {
 
 impl Principal {
     pub fn can_read(&self, ns: &str, env: Option<&str>) -> bool {
-        covers(&self.perms.namespaces, ns) && env.is_none_or(|e| covers(&self.perms.environments, e))
+        covers(&self.perms.namespaces, ns)
+            && env.is_none_or(|e| covers(&self.perms.environments, e))
     }
     pub fn can_write(&self, ns: &str, env: Option<&str>) -> bool {
-        self.perms.write && self.can_read(ns, env) && covers(&self.perms.edit_namespaces, ns) && env.is_none_or(|e| covers(&self.perms.edit_environments, e))
+        self.perms.write
+            && self.can_read(ns, env)
+            && covers(&self.perms.edit_namespaces, ns)
+            && env.is_none_or(|e| covers(&self.perms.edit_environments, e))
     }
     pub fn needs_approval(&self, env: &str) -> bool {
         covers(&self.perms.approval_envs, env)
     }
     pub fn require_admin(&self) -> Result<(), AppError> {
-        if self.admin { Ok(()) } else { Err(AppError::Forbidden) }
+        if self.admin {
+            Ok(())
+        } else {
+            Err(AppError::Forbidden)
+        }
     }
     /// Only a logged-in user, never an API key.
     pub fn user(&self) -> Result<&UserRow, AppError> {
-        self.user.as_ref().ok_or_else(|| AppError::Denied("this action needs a logged-in user, not an API key".into()))
+        self.user.as_ref().ok_or_else(|| {
+            AppError::Denied("this action needs a logged-in user, not an API key".into())
+        })
     }
 }
 
-pub async fn create_session(s: &AppState, c: &Connection, user_id: &str) -> Result<(String, String), AppError> {
+pub async fn create_session(
+    s: &AppState,
+    c: &Connection,
+    user_id: &str,
+) -> Result<(String, String), AppError> {
     let token = new_token("abs_");
     let expires = ts(Utc::now() + Duration::hours(s.session_ttl_hours));
     c.execute(
@@ -219,8 +269,16 @@ pub async fn create_session(s: &AppState, c: &Connection, user_id: &str) -> Resu
         params![sha_hex(&token), user_id, now_ms(), expires.as_str()],
     )
     .await?;
-    c.execute("DELETE FROM sessions WHERE expires_at < ?1", params![now_ms()]).await?;
-    c.execute("UPDATE users SET last_login_at = ?1 WHERE id = ?2", params![now_ms(), user_id]).await?;
+    c.execute(
+        "DELETE FROM sessions WHERE expires_at < ?1",
+        params![now_ms()],
+    )
+    .await?;
+    c.execute(
+        "UPDATE users SET last_login_at = ?1 WHERE id = ?2",
+        params![now_ms(), user_id],
+    )
+    .await?;
     Ok((token, expires))
 }
 
@@ -232,14 +290,28 @@ pub async fn authenticate_any(s: &AppState, h: &HeaderMap) -> Result<Principal, 
     let hash = sha_hex(token);
 
     if token.starts_with("abs_") {
-        let mut rows = c.query("SELECT user_id, expires_at FROM sessions WHERE token_hash = ?1", params![hash]).await?;
+        let mut rows = c
+            .query(
+                "SELECT user_id, expires_at FROM sessions WHERE token_hash = ?1",
+                params![hash],
+            )
+            .await?;
         let r = rows.next().await?.ok_or(AppError::Unauthorized)?;
-        let exp = DateTime::parse_from_rfc3339(&db::s(&r, 1)?).map_err(|e| AppError::Internal(e.to_string()))?;
+        let exp = DateTime::parse_from_rfc3339(&db::s(&r, 1)?)
+            .map_err(|e| AppError::Internal(e.to_string()))?;
         if exp < Utc::now() {
             return Err(AppError::Unauthorized);
         }
-        let u = find_user(&c, "id", &db::s(&r, 0)?).await?.ok_or(AppError::Unauthorized)?;
-        return Ok(Principal { actor: format!("user:{}", u.username), owner_id: Some(u.id.clone()), perms: u.perms.clone(), admin: u.is_admin(), user: Some(u) });
+        let u = find_user(&c, "id", &db::s(&r, 0)?)
+            .await?
+            .ok_or(AppError::Unauthorized)?;
+        return Ok(Principal {
+            actor: format!("user:{}", u.username),
+            owner_id: Some(u.id.clone()),
+            perms: u.perms.clone(),
+            admin: u.is_admin(),
+            user: Some(u),
+        });
     }
 
     let mut rows = c
@@ -283,18 +355,34 @@ mod tests {
 
     fn perms(ns: &[&str], env: &[&str], write: bool, appr: &[&str]) -> Perms {
         let v = |x: &[&str]| x.iter().map(|s| s.to_string()).collect::<Vec<_>>();
-        Perms { namespaces: v(ns), environments: v(env), edit_namespaces: v(&["*"]), edit_environments: v(&["*"]), write, approval_envs: v(appr), add_users: false, delete_users: false, approve: false }
+        Perms {
+            namespaces: v(ns),
+            environments: v(env),
+            edit_namespaces: v(&["*"]),
+            edit_environments: v(&["*"]),
+            write,
+            approval_envs: v(appr),
+            add_users: false,
+            delete_users: false,
+            approve: false,
+        }
     }
 
     #[test]
     fn subset_rules() {
         let parent = perms(&["payments", "search"], &["dev", "uat"], true, &[]);
         assert!(perms(&["payments"], &["dev"], false, &[]).is_subset_of(&parent));
-        assert!(!perms(&["*"], &["dev"], false, &[]).is_subset_of(&parent), "wildcard exceeds a named list");
+        assert!(
+            !perms(&["*"], &["dev"], false, &[]).is_subset_of(&parent),
+            "wildcard exceeds a named list"
+        );
         assert!(!perms(&["other"], &["dev"], false, &[]).is_subset_of(&parent));
         assert!(!perms(&["payments"], &["prod"], false, &[]).is_subset_of(&parent));
         let ro = perms(&["payments"], &["dev"], false, &[]);
-        assert!(!perms(&["payments"], &["dev"], true, &[]).is_subset_of(&ro), "cannot grant write you lack");
+        assert!(
+            !perms(&["payments"], &["dev"], true, &[]).is_subset_of(&ro),
+            "cannot grant write you lack"
+        );
         assert!(Perms::full().is_subset_of(&Perms::full()));
         assert!(!Perms::full().is_subset_of(&parent));
     }
@@ -302,22 +390,41 @@ mod tests {
     #[test]
     fn approval_requirements_are_inherited() {
         let parent = perms(&["*"], &["*"], true, &["prod"]);
-        assert!(!perms(&["*"], &["*"], true, &[]).is_subset_of(&parent), "child may not shed the parent's approval requirement");
+        assert!(
+            !perms(&["*"], &["*"], true, &[]).is_subset_of(&parent),
+            "child may not shed the parent's approval requirement"
+        );
         assert!(perms(&["*"], &["*"], true, &["prod", "uat"]).is_subset_of(&parent));
         assert!(perms(&["*"], &["*"], true, &["*"]).is_subset_of(&parent));
     }
 
     #[test]
     fn edit_scope_narrows_write_only() {
-        let p = |perms| Principal { actor: "t".into(), user: None, owner_id: None, perms, admin: false };
+        let p = |perms| Principal {
+            actor: "t".into(),
+            user: None,
+            owner_id: None,
+            perms,
+            admin: false,
+        };
         let mut x = perms(&["*"], &["dev", "prod"], true, &[]);
         x.edit_environments = vec!["dev".into()];
         let a = p(x.clone());
-        assert!(a.can_read("n", Some("prod")) && !a.can_write("n", Some("prod")) && a.can_write("n", Some("dev")));
-        assert!(!a.can_write("n", Some("*")), "deleting a flag needs edit access everywhere");
+        assert!(
+            a.can_read("n", Some("prod"))
+                && !a.can_write("n", Some("prod"))
+                && a.can_write("n", Some("dev"))
+        );
+        assert!(
+            !a.can_write("n", Some("*")),
+            "deleting a flag needs edit access everywhere"
+        );
         let mut parent = perms(&["*"], &["*"], true, &[]);
         parent.edit_environments = vec!["uat".into()];
-        assert!(!x.is_subset_of(&parent), "edit scope cannot exceed the parent's");
+        assert!(
+            !x.is_subset_of(&parent),
+            "edit scope cannot exceed the parent's"
+        );
     }
 
     #[test]
@@ -331,9 +438,24 @@ mod tests {
     #[test]
     fn gravatar_hash_and_email_rules() {
         // the example address from Gravatar's own docs: case and surrounding spaces must not change the hash
-        assert_eq!(gravatar_url(" MyEmailAddress@example.com "), "https://www.gravatar.com/avatar/0bc83cb571cd1c50ba6f3e8a78ef1346?s=160&d=mp");
-        assert_eq!(normalize_email(" Alice@Example.COM ").as_deref(), Some("alice@example.com"));
-        for bad in ["", "alice", "@example.com", "alice@", "alice@localhost", "a b@x.io", "a@@x.io", "a@x.io."] {
+        assert_eq!(
+            gravatar_url(" MyEmailAddress@example.com "),
+            "https://www.gravatar.com/avatar/0bc83cb571cd1c50ba6f3e8a78ef1346?s=160&d=mp"
+        );
+        assert_eq!(
+            normalize_email(" Alice@Example.COM ").as_deref(),
+            Some("alice@example.com")
+        );
+        for bad in [
+            "",
+            "alice",
+            "@example.com",
+            "alice@",
+            "alice@localhost",
+            "a b@x.io",
+            "a@@x.io",
+            "a@x.io.",
+        ] {
             assert!(normalize_email(bad).is_none(), "{bad:?} should be rejected");
         }
     }

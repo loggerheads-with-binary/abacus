@@ -1,0 +1,6 @@
+{% extends "mail/_layout.html" %}
+{% block title %}API key {{ d.action }} in Abacus{% endblock %}
+{% block heading %}API key {{ d.action }}{% endblock %}
+{% block body %}
+<p style="margin:0;"><strong style="color:#1f1a3d;">{{ d.by }}</strong> {{ d.action }} the API key <strong style="color:#4230a0;">{{ d.name }}</strong>.</p>
+{% endblock %}

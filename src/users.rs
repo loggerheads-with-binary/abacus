@@ -7,6 +7,7 @@ use crate::{
     db::{self, Target},
     error::AppError,
     model::valid_name,
+    notice::{self, Access, Account, Added, Deleted, Invite, Notice, Reset},
 };
 use argon2::{
     Argon2, PasswordHash, PasswordHasher, PasswordVerifier,
@@ -26,11 +27,18 @@ pub fn routes() -> Router<AppState> {
     Router::new()
         .route("/v1/auth/login", post(login))
         .route("/v1/auth/logout", post(logout))
+        .route("/v1/auth/forgot-password", post(forgot_password))
         .route("/v1/me", get(me))
         .route("/v1/me/profile", patch(update_profile))
-        .route("/v1/me/password", post(change_password).delete(remove_password))
+        .route(
+            "/v1/me/password",
+            post(change_password).delete(remove_password),
+        )
         .route("/v1/users", post(create_user).get(list_users))
-        .route("/v1/users/:username", delete(delete_user).patch(set_approve))
+        .route(
+            "/v1/users/:username",
+            delete(delete_user).patch(set_approve),
+        )
 }
 
 // A valid hash to verify against when the username is unknown, so both paths cost the same.
@@ -43,7 +51,10 @@ fn join_err(e: tokio::task::JoinError) -> AppError {
 pub async fn hash_pw(pw: String) -> Result<String, AppError> {
     tokio::task::spawn_blocking(move || {
         let salt = SaltString::generate(&mut OsRng);
-        Argon2::default().hash_password(pw.as_bytes(), &salt).map(|h| h.to_string()).map_err(|e| AppError::Internal(e.to_string()))
+        Argon2::default()
+            .hash_password(pw.as_bytes(), &salt)
+            .map(|h| h.to_string())
+            .map_err(|e| AppError::Internal(e.to_string()))
     })
     .await
     .map_err(join_err)?
@@ -51,7 +62,8 @@ pub async fn hash_pw(pw: String) -> Result<String, AppError> {
 
 async fn verify_pw(hash: String, pw: String) -> bool {
     tokio::task::spawn_blocking(move || {
-        PasswordHash::new(&hash).is_ok_and(|h| Argon2::default().verify_password(pw.as_bytes(), &h).is_ok())
+        PasswordHash::new(&hash)
+            .is_ok_and(|h| Argon2::default().verify_password(pw.as_bytes(), &h).is_ok())
     })
     .await
     .unwrap_or(false)
@@ -74,19 +86,39 @@ pub fn check_list(what: &str, v: &[String]) -> Result<(), AppError> {
 
 /// Starts a session for `user_id` and shapes the login response. Shared with passkey login.
 pub async fn session_response(s: &AppState, c: &Connection, user_id: &str) -> R {
-    let u = find_user(c, "id", user_id).await?.ok_or(AppError::InvalidCredentials)?;
+    let u = find_user(c, "id", user_id)
+        .await?
+        .ok_or(AppError::InvalidCredentials)?;
     let (token, expires_at) = create_session(s, c, &u.id).await?;
-    Ok(Json(json!({ "token": token, "expires_at": expires_at, "must_change_password": u.must_change_password, "user": u.to_json() })))
+    Ok(Json(
+        json!({ "token": token, "expires_at": expires_at, "must_change_password": u.must_change_password, "user": u.to_json() }),
+    ))
 }
 
 async fn passkey_count(c: &Connection, user_id: &str) -> Result<i64, AppError> {
-    let mut rows = c.query("SELECT COUNT(*) FROM passkeys WHERE user_id = ?1", params![user_id]).await?;
-    Ok(rows.next().await?.map(|r| r.get::<i64>(0)).transpose()?.unwrap_or(0))
+    let mut rows = c
+        .query(
+            "SELECT COUNT(*) FROM passkeys WHERE user_id = ?1",
+            params![user_id],
+        )
+        .await?;
+    Ok(rows
+        .next()
+        .await?
+        .map(|r| r.get::<i64>(0))
+        .transpose()?
+        .unwrap_or(0))
 }
 
 /// Turns a UNIQUE violation into a 409 with `msg`; every other database error stays a 500.
 fn unique_violation(msg: &'static str) -> impl Fn(libsql::Error) -> AppError {
-    move |e| if e.to_string().contains("UNIQUE") { AppError::Conflict(msg.into()) } else { e.into() }
+    move |e| {
+        if e.to_string().contains("UNIQUE") {
+            AppError::Conflict(msg.into())
+        } else {
+            e.into()
+        }
+    }
 }
 
 /// Nullable text for a bound parameter: NULL never matches in a UNIQUE check, so "no email" can't collide.
@@ -107,12 +139,21 @@ struct Login {
 async fn login(State(s): State<AppState>, Json(b): Json<Login>) -> R {
     let c = db::connect(&s.db).await?;
     let ident = b.identifier.trim().to_lowercase();
-    let mut rows = c.query("SELECT id, password_hash FROM users WHERE username = ?1 OR email = ?1", params![ident.as_str()]).await?;
+    let mut rows = c
+        .query(
+            "SELECT id, password_hash FROM users WHERE username = ?1 OR email = ?1",
+            params![ident.as_str()],
+        )
+        .await?;
     let (id, hash) = match rows.next().await? {
         Some(r) => (Some(db::s(&r, 0)?), db::opt(&r, 1)), // hash NULL = passkey-only user
         None => (None, None),
     };
-    let verified = verify_pw(hash.clone().unwrap_or_else(|| DUMMY_HASH.into()), b.password).await;
+    let verified = verify_pw(
+        hash.clone().unwrap_or_else(|| DUMMY_HASH.into()),
+        b.password,
+    )
+    .await;
     match (id, hash, verified) {
         (Some(id), Some(_), true) => session_response(&s, &c, &id).await,
         _ => Err(AppError::InvalidCredentials),
@@ -123,7 +164,11 @@ async fn logout(State(s): State<AppState>, h: HeaderMap) -> R {
     authenticate_any(&s, &h).await?;
     if let Some(t) = bearer(&h).filter(|t| t.starts_with("abs_")) {
         let c = db::connect(&s.db).await?;
-        c.execute("DELETE FROM sessions WHERE token_hash = ?1", params![sha_hex(t)]).await?;
+        c.execute(
+            "DELETE FROM sessions WHERE token_hash = ?1",
+            params![sha_hex(t)],
+        )
+        .await?;
     }
     Ok(Json(json!({ "ok": true })))
 }
@@ -160,7 +205,9 @@ fn clean_email(e: &str) -> Result<Option<String>, AppError> {
     if e.trim().is_empty() {
         return Ok(None);
     }
-    normalize_email(e).map(Some).ok_or_else(|| bad("email doesn't look valid"))
+    normalize_email(e)
+        .map(Some)
+        .ok_or_else(|| bad("email doesn't look valid"))
 }
 
 async fn update_profile(State(s): State<AppState>, h: HeaderMap, Json(b): Json<Profile>) -> R {
@@ -170,16 +217,34 @@ async fn update_profile(State(s): State<AppState>, h: HeaderMap, Json(b): Json<P
     let email = clean_email(&b.email)?;
     let c = db::connect(&s.db).await?;
     if email.is_some() {
-        let mut rows = c.query("SELECT 1 FROM users WHERE email = ?1 AND id <> ?2", params![text_or_null(&email), u.id.as_str()]).await?;
+        let mut rows = c
+            .query(
+                "SELECT 1 FROM users WHERE email = ?1 AND id <> ?2",
+                params![text_or_null(&email), u.id.as_str()],
+            )
+            .await?;
         if rows.next().await?.is_some() {
             return Err(AppError::Conflict("that email is already in use".into()));
         }
     }
-    c.execute("UPDATE users SET name = ?1, email = ?2 WHERE id = ?3", params![text_or_null(&name), text_or_null(&email), u.id.as_str()])
-        .await
-        .map_err(unique_violation("that email is already in use"))?;
-    db::audit(&c, &p.actor, "user.profile_update", Target::default(), None, Some(&json!({ "name": name, "email": email }))).await?;
-    let fresh = find_user(&c, "id", &u.id).await?.ok_or(AppError::Unauthorized)?;
+    c.execute(
+        "UPDATE users SET name = ?1, email = ?2 WHERE id = ?3",
+        params![text_or_null(&name), text_or_null(&email), u.id.as_str()],
+    )
+    .await
+    .map_err(unique_violation("that email is already in use"))?;
+    db::audit(
+        &c,
+        &p.actor,
+        "user.profile_update",
+        Target::default(),
+        None,
+        Some(&json!({ "name": name, "email": email })),
+    )
+    .await?;
+    let fresh = find_user(&c, "id", &u.id)
+        .await?
+        .ok_or(AppError::Unauthorized)?;
     Ok(Json(fresh.to_json()))
 }
 
@@ -197,10 +262,17 @@ async fn change_password(State(s): State<AppState>, h: HeaderMap, Json(b): Json<
     let u = p.user()?;
     check_pw(&b.new_password)?;
     let c = db::connect(&s.db).await?;
-    let mut rows = c.query("SELECT password_hash FROM users WHERE id = ?1", params![u.id.as_str()]).await?;
+    let mut rows = c
+        .query(
+            "SELECT password_hash FROM users WHERE id = ?1",
+            params![u.id.as_str()],
+        )
+        .await?;
     let current = rows.next().await?.and_then(|r| db::opt(&r, 0));
     if let Some(hash) = current {
-        let cur = b.current_password.ok_or_else(|| bad("current_password is required"))?;
+        let cur = b
+            .current_password
+            .ok_or_else(|| bad("current_password is required"))?;
         if cur == b.new_password {
             return Err(bad("new password must differ from the current one"));
         }
@@ -209,11 +281,28 @@ async fn change_password(State(s): State<AppState>, h: HeaderMap, Json(b): Json<
         }
     }
     let new_hash = hash_pw(b.new_password).await?;
-    c.execute("UPDATE users SET password_hash = ?1, must_change_password = 0 WHERE id = ?2", params![new_hash, u.id.as_str()]).await?;
+    c.execute(
+        "UPDATE users SET password_hash = ?1, must_change_password = 0 WHERE id = ?2",
+        params![new_hash, u.id.as_str()],
+    )
+    .await?;
     // every other session of this user is dropped
     let keep = bearer(&h).map(sha_hex).unwrap_or_default();
-    c.execute("DELETE FROM sessions WHERE user_id = ?1 AND token_hash <> ?2", params![u.id.as_str(), keep]).await?;
-    db::audit(&c, &p.actor, "user.password_change", Target::default(), None, None).await?;
+    c.execute(
+        "DELETE FROM sessions WHERE user_id = ?1 AND token_hash <> ?2",
+        params![u.id.as_str(), keep],
+    )
+    .await?;
+    db::audit(
+        &c,
+        &p.actor,
+        "user.password_change",
+        Target::default(),
+        None,
+        None,
+    )
+    .await?;
+    notice::send(&s, &c, Notice::PasswordChanged(Account { user: u.clone() })).await;
     Ok(Json(json!({ "ok": true })))
 }
 
@@ -225,8 +314,21 @@ async fn remove_password(State(s): State<AppState>, h: HeaderMap) -> R {
     if passkey_count(&c, &u.id).await? == 0 {
         return Err(bad("register a passkey before removing the password"));
     }
-    c.execute("UPDATE users SET password_hash = NULL, must_change_password = 0 WHERE id = ?1", params![u.id.as_str()]).await?;
-    db::audit(&c, &p.actor, "user.password_remove", Target::default(), None, None).await?;
+    c.execute(
+        "UPDATE users SET password_hash = NULL, must_change_password = 0 WHERE id = ?1",
+        params![u.id.as_str()],
+    )
+    .await?;
+    db::audit(
+        &c,
+        &p.actor,
+        "user.password_remove",
+        Target::default(),
+        None,
+        None,
+    )
+    .await?;
+    notice::send(&s, &c, Notice::PasskeyOnly(Account { user: u.clone() })).await;
     Ok(Json(json!({ "ok": true })))
 }
 
@@ -279,22 +381,43 @@ async fn create_user(State(s): State<AppState>, h: HeaderMap, Json(b): Json<NewU
         return Err(bad("username must be 1-64 chars of a-z 0-9 - _ ."));
     }
     check_pw(&b.password)?;
-    #[cfg(feature = "email")]
     let temp_password = b.password.clone();
     let name = clean_name(&b.name)?;
     let email = clean_email(&b.email)?;
     if b.role != "user" && b.role != "admin" {
         return Err(bad("role must be 'user' or 'admin'"));
     }
-    let edit_namespaces = b.edit_namespaces.clone().unwrap_or_else(|| b.namespaces.clone());
-    let edit_environments = b.edit_environments.clone().unwrap_or_else(|| b.environments.clone());
-    for (what, l) in [("namespaces", &b.namespaces), ("environments", &b.environments), ("approval_envs", &b.approval_envs), ("edit_namespaces", &edit_namespaces), ("edit_environments", &edit_environments)] {
+    let edit_namespaces = b
+        .edit_namespaces
+        .clone()
+        .unwrap_or_else(|| b.namespaces.clone());
+    let edit_environments = b
+        .edit_environments
+        .clone()
+        .unwrap_or_else(|| b.environments.clone());
+    for (what, l) in [
+        ("namespaces", &b.namespaces),
+        ("environments", &b.environments),
+        ("approval_envs", &b.approval_envs),
+        ("edit_namespaces", &edit_namespaces),
+        ("edit_environments", &edit_environments),
+    ] {
         check_list(what, l)?;
     }
     let perms = if b.role == "admin" {
         Perms::full()
     } else {
-        Perms { namespaces: b.namespaces, environments: b.environments, edit_namespaces, edit_environments, write: b.write, approval_envs: b.approval_envs, add_users: b.add_users, delete_users: b.delete_users, approve: b.approve }
+        Perms {
+            namespaces: b.namespaces,
+            environments: b.environments,
+            edit_namespaces,
+            edit_environments,
+            write: b.write,
+            approval_envs: b.approval_envs,
+            add_users: b.add_users,
+            delete_users: b.delete_users,
+            approve: b.approve,
+        }
     };
     if rank(&b.role) > me.rank() || !perms.is_subset_of(&p.perms) {
         return Err(AppError::Denied(
@@ -302,9 +425,16 @@ async fn create_user(State(s): State<AppState>, h: HeaderMap, Json(b): Json<NewU
         ));
     }
     let c = db::connect(&s.db).await?;
-    let mut taken = c.query("SELECT 1 FROM users WHERE username = ?1 OR email = ?2", params![b.username.as_str(), text_or_null(&email)]).await?;
+    let mut taken = c
+        .query(
+            "SELECT 1 FROM users WHERE username = ?1 OR email = ?2",
+            params![b.username.as_str(), text_or_null(&email)],
+        )
+        .await?;
     if taken.next().await?.is_some() {
-        return Err(AppError::Conflict("that username or email is already in use".into()));
+        return Err(AppError::Conflict(
+            "that username or email is already in use".into(),
+        ));
     }
     let id = uuid::Uuid::new_v4().to_string();
     let hash = hash_pw(b.password).await?;
@@ -333,20 +463,124 @@ async fn create_user(State(s): State<AppState>, h: HeaderMap, Json(b): Json<NewU
     )
     .await
     .map_err(unique_violation("that username or email is already in use"))?;
-    let created = find_user(&c, "id", &id).await?.ok_or_else(|| AppError::Internal("user vanished".into()))?.to_json();
-    db::audit(&c, &p.actor, "user.create", Target::default(), None, Some(&created)).await?;
-    #[cfg(feature = "email")]
-    if let (Some(mailer), Some(u)) = (&s.mail, find_user(&c, "id", &id).await?) {
-        mailer.user_invited(me, &u, &temp_password);
-    }
+    let user = find_user(&c, "id", &id)
+        .await?
+        .ok_or_else(|| AppError::Internal("user vanished".into()))?;
+    let created = user.to_json();
+    db::audit(
+        &c,
+        &p.actor,
+        "user.create",
+        Target::default(),
+        None,
+        Some(&created),
+    )
+    .await?;
+    notice::send(
+        &s,
+        &c,
+        Notice::UserInvited(Invite {
+            inviter: me.clone(),
+            user: user.clone(),
+            password: temp_password,
+        }),
+    )
+    .await;
+    notice::send(
+        &s,
+        &c,
+        Notice::UserAdded(Added {
+            inviter: me.clone(),
+            user,
+        }),
+    )
+    .await;
     Ok(Json(created))
+}
+
+#[derive(Deserialize)]
+struct Forgot {
+    /// Username or email.
+    identifier: String,
+}
+
+fn random_password() -> String {
+    use rand::{Rng, distributions::Alphanumeric};
+    rand::thread_rng()
+        .sample_iter(Alphanumeric)
+        .take(12)
+        .map(char::from)
+        .collect()
+}
+
+/// Replaces the password with a new random one and emails it. Only done when the email can be delivered, so
+/// nobody is locked out. Gives the same answer whether or not the account exists.
+async fn forgot_password(State(s): State<AppState>, Json(b): Json<Forgot>) -> R {
+    const REPLY: &str =
+        "If the account exists and has an email address, a new password has been sent.";
+    let c = db::connect(&s.db).await?;
+    if !notice::can_deliver(&s, &c).await? {
+        return Err(bad(
+            "password reset by email is not available on this server",
+        ));
+    }
+    let ident = b.identifier.trim().to_lowercase();
+    let mut rows = c
+        .query(
+            "SELECT id FROM users WHERE (username = ?1 OR email = ?1) AND email IS NOT NULL",
+            params![ident.as_str()],
+        )
+        .await?;
+    let Some(r) = rows.next().await? else {
+        // same work as the real path, so the reply time does not reveal the account
+        let _ = hash_pw(random_password()).await;
+        return Ok(Json(json!({ "ok": true, "message": REPLY })));
+    };
+    let id = db::s(&r, 0)?;
+    drop(rows);
+    let password = random_password();
+    let hash = hash_pw(password.clone()).await?;
+    let tx = c
+        .transaction_with_behavior(TransactionBehavior::Immediate)
+        .await?;
+    tx.execute(
+        "UPDATE users SET password_hash = ?1, must_change_password = 1 WHERE id = ?2",
+        params![hash, id.as_str()],
+    )
+    .await?;
+    // a reset ends every session of the account
+    tx.execute(
+        "DELETE FROM sessions WHERE user_id = ?1",
+        params![id.as_str()],
+    )
+    .await?;
+    let user = find_user(&tx, "id", &id)
+        .await?
+        .ok_or_else(|| AppError::Internal("user vanished".into()))?;
+    db::audit(
+        &tx,
+        &format!("user:{}", user.username),
+        "user.password_reset",
+        Target::default(),
+        None,
+        None,
+    )
+    .await?;
+    tx.commit().await?;
+    notice::send(&s, &c, Notice::PasswordReset(Reset { user, password })).await;
+    Ok(Json(json!({ "ok": true, "message": REPLY })))
 }
 
 async fn list_users(State(s): State<AppState>, h: HeaderMap) -> R {
     let p = authenticate(&s, &h).await?;
     let me = p.user()?;
     let c = db::connect(&s.db).await?;
-    let mut rows = c.query(&format!("SELECT {USER_COLS} FROM users ORDER BY username"), ()).await?;
+    let mut rows = c
+        .query(
+            &format!("SELECT {USER_COLS} FROM users ORDER BY username"),
+            (),
+        )
+        .await?;
     let manager = p.admin || p.perms.add_users || p.perms.delete_users;
     let mut out = vec![];
     while let Some(r) = rows.next().await? {
@@ -365,7 +599,9 @@ async fn delete_user(State(s): State<AppState>, h: HeaderMap, Path(name): Path<S
         return Err(AppError::Denied("you may not delete users".into()));
     }
     let c = db::connect(&s.db).await?;
-    let target = find_user(&c, "username", &name).await?.ok_or_else(|| AppError::NotFound("user not found".into()))?;
+    let target = find_user(&c, "username", &name)
+        .await?
+        .ok_or_else(|| AppError::NotFound("user not found".into()))?;
     if target.id == me.id {
         return Err(bad("you cannot delete yourself"));
     }
@@ -373,9 +609,13 @@ async fn delete_user(State(s): State<AppState>, h: HeaderMap, Path(name): Path<S
         return Err(AppError::Denied("the super admin cannot be deleted".into()));
     }
     if target.rank() > me.rank() || !target.perms.is_subset_of(&p.perms) {
-        return Err(AppError::Denied("that user holds permissions beyond yours".into()));
+        return Err(AppError::Denied(
+            "that user holds permissions beyond yours".into(),
+        ));
     }
-    let tx = c.transaction_with_behavior(TransactionBehavior::Immediate).await?;
+    let tx = c
+        .transaction_with_behavior(TransactionBehavior::Immediate)
+        .await?;
     let id = target.id.as_str();
     for sql in [
         "DELETE FROM sessions WHERE user_id = ?1",
@@ -387,8 +627,26 @@ async fn delete_user(State(s): State<AppState>, h: HeaderMap, Path(name): Path<S
     ] {
         tx.execute(sql, params![id]).await?;
     }
-    db::audit(&tx, &p.actor, "user.delete", Target::default(), Some(&target.to_json()), None).await?;
+    db::audit(
+        &tx,
+        &p.actor,
+        "user.delete",
+        Target::default(),
+        Some(&target.to_json()),
+        None,
+    )
+    .await?;
     tx.commit().await?;
+    notice::send(
+        &s,
+        &c,
+        Notice::UserDeleted(Deleted {
+            username: target.username.clone(),
+            name: target.name.clone(),
+            email: target.email.clone(),
+        }),
+    )
+    .await;
     Ok(Json(json!({ "deleted": name })))
 }
 
@@ -398,13 +656,48 @@ struct ApproveBody {
 }
 
 /// The global switch: an admin grants or revokes a user's approve access. Revoking takes effect on their next request.
-async fn set_approve(State(s): State<AppState>, h: HeaderMap, Path(name): Path<String>, Json(b): Json<ApproveBody>) -> R {
+async fn set_approve(
+    State(s): State<AppState>,
+    h: HeaderMap,
+    Path(name): Path<String>,
+    Json(b): Json<ApproveBody>,
+) -> R {
     let p = authenticate(&s, &h).await?;
     p.require_admin()?;
     let c = db::connect(&s.db).await?;
-    let target = find_user(&c, "username", &name).await?.ok_or_else(|| AppError::NotFound("user not found".into()))?;
-    c.execute("UPDATE users SET can_approve = ?1 WHERE id = ?2", params![b.approve as i64, target.id.as_str()]).await?;
-    let after = find_user(&c, "id", &target.id).await?.ok_or_else(|| AppError::Internal("user vanished".into()))?.to_json();
-    db::audit(&c, &p.actor, if b.approve { "user.approve.grant" } else { "user.approve.revoke" }, Target::default(), Some(&target.to_json()), Some(&after)).await?;
+    let target = find_user(&c, "username", &name)
+        .await?
+        .ok_or_else(|| AppError::NotFound("user not found".into()))?;
+    c.execute(
+        "UPDATE users SET can_approve = ?1 WHERE id = ?2",
+        params![b.approve as i64, target.id.as_str()],
+    )
+    .await?;
+    let after = find_user(&c, "id", &target.id)
+        .await?
+        .ok_or_else(|| AppError::Internal("user vanished".into()))?
+        .to_json();
+    db::audit(
+        &c,
+        &p.actor,
+        if b.approve {
+            "user.approve.grant"
+        } else {
+            "user.approve.revoke"
+        },
+        Target::default(),
+        Some(&target.to_json()),
+        Some(&after),
+    )
+    .await?;
+    notice::send(
+        &s,
+        &c,
+        Notice::UserAccessChanged(Access {
+            user: target,
+            granted: b.approve,
+        }),
+    )
+    .await;
     Ok(Json(after))
 }

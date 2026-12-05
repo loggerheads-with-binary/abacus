@@ -1,0 +1,3 @@
+Approve access for {{ d.user.username }} was {{ d.verb() }} by an admin. Promotions into approval-gated environments depend on this access.
+
+Open Abacus: {{ url }}
