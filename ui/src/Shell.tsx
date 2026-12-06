@@ -1,6 +1,6 @@
 import { ActionIcon, Burger, Group, Menu, Text, UnstyledButton } from "@mantine/core";
 import { useDisclosure, useHotkeys, useLocalStorage, useMediaQuery } from "@mantine/hooks";
-import { IconApi, IconBook, IconChartBar, IconChecklist, IconExternalLink, IconFlag, IconHistory, IconKey, IconLayoutDashboard, IconLogout, IconSearch, IconTool, IconUser, IconUsers } from "@tabler/icons-react";
+import { IconApi, IconBook, IconChartBar, IconChecklist, IconExternalLink, IconFlag, IconHistory, IconKey, IconLayoutDashboard, IconLogout, IconSearch, IconTool, IconUsersGroup, IconUser, IconUsers } from "@tabler/icons-react";
 import { useMemo } from "react";
 import { Outlet, useLocation, useNavigate } from "react-router-dom";
 import { useAuth } from "./auth";
@@ -32,6 +32,7 @@ export default function Shell() {
       items: [
         { to: "/overview", label: "Overview", icon: IconLayoutDashboard },
         { to: "/flags", label: "Flags", icon: IconFlag },
+        { to: "/segments", label: "Segments", icon: IconUsersGroup },
         { to: "/approvals", label: "Approvals", icon: IconChecklist, badge: pending },
       ],
     },

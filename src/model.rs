@@ -171,6 +171,149 @@ pub struct EnvConfig {
     /// subject_id -> variant, checked before the strategy.
     #[serde(default)]
     pub overrides: BTreeMap<String, String>,
+    /// Targeting rules, checked in order after overrides and before the strategy. First match wins.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub rules: Vec<Rule>,
+}
+/// Matches when every non-empty list contains the caller's attribute (AND across lists, OR within one).
+/// A caller that does not send an attribute a rule tests never matches that rule.
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+pub struct Rule {
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub description: String,
+    /// ISO 3166-1 alpha-2, e.g. "US".
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub countries: Vec<String>,
+    /// Opaque sub-country or provider region identifier, e.g. "US-CA" or "asia-south1".
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub regions: Vec<String>,
+    /// Plan names as your service sends them, e.g. "free", "pro". Exact match.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub plans: Vec<String>,
+    /// Names of segments in the flag's namespace. Matches when the subject is in any of them.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub segments: Vec<String>,
+    /// true = serve when the attributes do NOT match (e.g. everyone outside the EU).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub negate: bool,
+    /// Serve this variant, or split matching subjects by `buckets` (needs subject_id). Exactly one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub variant: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub buckets: Option<Vec<Bucket>>,
+}
+/// A named, reusable group of subjects, stored per namespace. Same lists and matching as a rule.
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Default)]
+pub struct Segment {
+    #[serde(default)]
+    pub countries: Vec<String>,
+    #[serde(default)]
+    pub regions: Vec<String>,
+    #[serde(default)]
+    pub plans: Vec<String>,
+    /// Nested segments (same namespace). With any listed, the subject must be in at least one of them as well.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub segments: Vec<String>,
+    /// true = the subject is in this segment when it does NOT match the lists and nested segments above.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub negate: bool,
+}
+pub type Segments = std::collections::HashMap<String, Segment>;
+/// Longest chain of segments that may nest: a rule's segment, its nested one, and so on.
+pub const MAX_SEGMENT_CHAIN: usize = 5;
+/// Rejects loops, unknown names and chains longer than `MAX_SEGMENT_CHAIN` in a namespace's whole set of segments.
+pub fn check_segment_graph(all: &Segments) -> Result<(), String> {
+    fn walk(
+        name: &str,
+        all: &Segments,
+        path: &mut Vec<String>,
+        done: &mut std::collections::HashMap<String, usize>,
+    ) -> Result<usize, String> {
+        if let Some(d) = done.get(name) {
+            return Ok(*d);
+        }
+        if let Some(i) = path.iter().position(|p| p == name) {
+            return Err(format!(
+                "segments would loop: {} -> {name}",
+                path[i..].join(" -> ")
+            ));
+        }
+        path.push(name.to_string());
+        let mut deepest = 0;
+        for n in &all[name].segments {
+            if !all.contains_key(n) {
+                return Err(format!("segment '{name}' uses the unknown segment '{n}'"));
+            }
+            deepest = deepest.max(walk(n, all, path, done)?);
+        }
+        path.pop();
+        let depth = deepest + 1;
+        if depth > MAX_SEGMENT_CHAIN {
+            return Err(format!(
+                "segment '{name}' nests {depth} levels deep, at most {MAX_SEGMENT_CHAIN} are allowed"
+            ));
+        }
+        done.insert(name.to_string(), depth);
+        Ok(depth)
+    }
+    let (mut done, mut names) = (Default::default(), all.keys().collect::<Vec<_>>());
+    names.sort(); // a stable error message
+    for n in names {
+        walk(n, all, &mut vec![], &mut done)?;
+    }
+    Ok(())
+}
+/// Format checks shared by rules and segments. `what` prefixes the error.
+fn check_attrs(what: &str, c: &[String], r: &[String], p: &[String]) -> Result<(), String> {
+    if c.len() + r.len() + p.len() > 500 {
+        return Err(format!("{what}: at most 500 values"));
+    }
+    if let Some(c) = c.iter().find(|c| !valid_country(c)) {
+        return Err(format!(
+            "{what}: '{c}' is not an ISO 3166-1 alpha-2 country code (e.g. US)"
+        ));
+    }
+    if let Some(x) = r.iter().find(|x| !valid_region(x)) {
+        return Err(format!(
+            "{what}: invalid region '{x}' (use 1-64 letters, digits, '-', '_' or '.')"
+        ));
+    }
+    if let Some(p) = p.iter().find(|p| !valid_plan(p)) {
+        return Err(format!("{what}: invalid plan name '{p}'"));
+    }
+    Ok(())
+}
+impl Segment {
+    pub fn validate(&self) -> Result<(), String> {
+        if self.countries.is_empty()
+            && self.regions.is_empty()
+            && self.plans.is_empty()
+            && self.segments.is_empty()
+        {
+            return Err(
+                "a segment needs at least one country, region, plan or nested segment".into(),
+            );
+        }
+        if self.segments.len() > 20 {
+            return Err("segment: at most 20 nested segments".into());
+        }
+        if let Some(n) = self.segments.iter().find(|n| !valid_name(n)) {
+            return Err(format!("segment: invalid nested segment name '{n}'"));
+        }
+        check_attrs("segment", &self.countries, &self.regions, &self.plans)
+    }
+}
+pub fn valid_country(s: &str) -> bool {
+    s.len() == 2 && s.bytes().all(|b| b.is_ascii_uppercase())
+}
+/// Opaque sub-country or provider region identifier, e.g. `US-CA` or `asia-south1`.
+pub fn valid_region(s: &str) -> bool {
+    valid_plan(s)
+}
+pub fn valid_plan(s: &str) -> bool {
+    (1..=64).contains(&s.len())
+        && s.bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'.'))
 }
 
 fn one() -> f64 {
@@ -222,6 +365,33 @@ impl EnvConfig {
         }
         for (id, v) in &self.overrides {
             need(v, &format!("override for '{id}'"))?;
+        }
+        if self.rules.len() > 100 {
+            return Err("rules: at most 100".into());
+        }
+        for (i, r) in self.rules.iter().enumerate() {
+            let what = format!("rule {}", i + 1);
+            if r.countries.is_empty()
+                && r.regions.is_empty()
+                && r.plans.is_empty()
+                && r.segments.is_empty()
+            {
+                return Err(format!(
+                    "{what}: needs at least one country, region, plan or segment"
+                ));
+            }
+            check_attrs(&what, &r.countries, &r.regions, &r.plans)?;
+            if r.segments.len() > 20 {
+                return Err(format!("{what}: at most 20 segments"));
+            }
+            if let Some(n) = r.segments.iter().find(|n| !valid_name(n)) {
+                return Err(format!("{what}: invalid segment name '{n}'"));
+            }
+            match (&r.variant, &r.buckets) {
+                (Some(v), None) => need(v, &what)?,
+                (None, Some(b)) => check_buckets(b, &has, &what)?,
+                _ => return Err(format!("{what}: set exactly one of variant or buckets")),
+            }
         }
         match &self.strategy {
             Strategy::Static { variant } => need(variant, "static")?,
@@ -297,5 +467,131 @@ mod icon_tests {
         for bad in ["", "Rocket", "a b", &"x".repeat(33)] {
             assert!(!super::valid_icon(bad), "{bad}");
         }
+    }
+}
+
+#[cfg(test)]
+mod rule_tests {
+    use super::*;
+
+    #[test]
+    fn rules_are_validated() {
+        let flag = Flag {
+            namespace: "default".into(),
+            key: "f".into(),
+            kind: Kind::Boolean,
+            description: String::new(),
+            variants: boolean_variants(),
+            icon: None,
+        };
+        let check = |r: serde_json::Value| {
+            serde_json::from_value::<EnvConfig>(json!({
+                "strategy": { "type": "static", "variant": "false" },
+                "rules": [r],
+            }))
+            .unwrap()
+            .validate(&flag)
+        };
+        assert!(check(json!({ "countries": ["US"], "regions": ["US-CA", "asia-south1"], "plans": ["pro"], "variant": "true" })).is_ok());
+        assert!(
+            check(json!({ "plans": ["pro"], "buckets": [{ "variant": "true", "weight": 100 }] }))
+                .is_ok()
+        );
+        for bad in [
+            json!({ "variant": "true" }), // matches nothing specific
+            json!({ "countries": ["us"], "variant": "true" }), // lowercase
+            json!({ "plans": ["pro plan"], "variant": "true" }), // space
+            json!({ "plans": ["pro"] }),  // serves nothing
+            json!({ "plans": ["pro"], "variant": "maybe" }), // unknown variant
+            json!({ "plans": ["pro"], "variant": "true", "buckets": [{ "variant": "true", "weight": 100 }] }),
+        ] {
+            assert!(check(bad.clone()).is_err(), "{bad}");
+        }
+    }
+}
+
+#[cfg(test)]
+mod segment_graph_tests {
+    use super::*;
+
+    fn graph(edges: &[(&str, &[&str])]) -> Segments {
+        edges
+            .iter()
+            .map(|(n, nested)| {
+                (
+                    n.to_string(),
+                    Segment {
+                        countries: vec!["US".into()],
+                        segments: nested.iter().map(|x| x.to_string()).collect(),
+                        ..Default::default()
+                    },
+                )
+            })
+            .collect()
+    }
+
+    #[test]
+    fn loops_unknown_names_and_depth_are_refused() {
+        assert!(
+            check_segment_graph(&graph(&[("a", &["b", "c"]), ("b", &["c"]), ("c", &[])])).is_ok()
+        );
+        let e = check_segment_graph(&graph(&[("a", &["b"]), ("b", &["a"])])).unwrap_err();
+        assert!(e.contains("loop") && e.contains("a -> b -> a"), "{e}");
+        assert!(check_segment_graph(&graph(&[("a", &["a"])])).is_err());
+        assert!(
+            check_segment_graph(&graph(&[("a", &["gone"])]))
+                .unwrap_err()
+                .contains("gone")
+        );
+        // a chain of MAX_SEGMENT_CHAIN is fine, one more is not
+        let chain = |n: usize| {
+            let names: Vec<String> = (0..n).map(|i| format!("s{i}")).collect();
+            let edges: Vec<(&str, Vec<&str>)> = names
+                .iter()
+                .enumerate()
+                .map(|(i, x)| {
+                    (
+                        x.as_str(),
+                        names
+                            .get(i + 1)
+                            .map(|y| vec![y.as_str()])
+                            .unwrap_or_default(),
+                    )
+                })
+                .collect();
+            graph(
+                &edges
+                    .iter()
+                    .map(|(a, b)| (*a, b.as_slice()))
+                    .collect::<Vec<_>>(),
+            )
+        };
+        assert!(check_segment_graph(&chain(MAX_SEGMENT_CHAIN)).is_ok());
+        assert!(check_segment_graph(&chain(MAX_SEGMENT_CHAIN + 1)).is_err());
+    }
+
+    #[test]
+    fn a_segment_may_consist_only_of_nested_ones() {
+        let only = Segment {
+            segments: vec!["x".into()],
+            ..Default::default()
+        };
+        assert!(only.validate().is_ok());
+        assert!(
+            Segment {
+                negate: true,
+                ..Default::default()
+            }
+            .validate()
+            .is_err()
+        );
+        assert!(
+            Segment {
+                segments: vec!["Bad Name".into()],
+                ..Default::default()
+            }
+            .validate()
+            .is_err()
+        );
     }
 }

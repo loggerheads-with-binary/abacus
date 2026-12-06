@@ -35,6 +35,7 @@ An environment config is what a flag does in one environment. It is the unit tha
 | `salt` | Input to the [hash](/docs/bucketing/). Defaults to `<namespace>/<flag>`. |
 | `strategy` | One of the [five strategies](/docs/strategies/). |
 | `overrides` | `subject_id` to variant, checked before the strategy. |
+| `rules` | [Targeting rules](/docs/targeting/) by country, region and plan, checked after overrides and before the strategy. |
 
 Every successful write bumps an integer **version**, starting at 1. Writers can pass `if_version` for optimistic concurrency, and evaluation responses include the version that produced them. Details are in [flags](/docs/flags/#versions-and-if_version).
 

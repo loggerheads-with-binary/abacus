@@ -34,6 +34,9 @@ fn cfg_key(ns: &str, key: &str, env: &str) -> String {
     format!("abacus:cfg:{ns}:{key}:{env}")
 }
 
+fn seg_key(ns: &str, name: &str) -> String {
+    format!("abacus:seg:{ns}:{name}")
+}
 impl Cache {
     pub fn disabled() -> Self {
         Self { conn: None, ttl: 0 }
@@ -136,7 +139,36 @@ impl Cache {
         Ok(r)
     }
 
+    pub async fn segment(
+        &self,
+        db: &Database,
+        ns: &str,
+        name: &str,
+    ) -> Result<Option<Segment>, AppError> {
+        if let Some((_, j)) = self.get_raw(&seg_key(ns, name)).await
+            && let Ok(seg) = serde_json::from_str(&j)
+        {
+            return Ok(Some(seg));
+        }
+        let r = db::get_segment(&db::connect(db).await?, ns, name).await?;
+        if let Some((v, seg)) = &r {
+            self.put_segment(ns, name, *v, seg).await;
+        }
+        Ok(r.map(|(_, seg)| seg))
+    }
     // ----- writes (call after the database commit) -----
+    pub async fn put_segment(&self, ns: &str, name: &str, version: i64, seg: &Segment) {
+        if self.enabled()
+            && let Ok(j) = serde_json::to_string(seg)
+        {
+            self.set_raw(&seg_key(ns, name), version, &j).await;
+        }
+    }
+    pub async fn drop_segment(&self, ns: &str, name: &str) {
+        if let Some(mut c) = self.conn.clone() {
+            Self::guard("del", c.del::<_, i64>(seg_key(ns, name))).await;
+        }
+    }
 
     pub async fn put_flag(&self, f: &Flag) {
         if self.enabled()

@@ -9,12 +9,104 @@ use std::fmt;
 pub struct Ctx<'a> {
     pub subject_id: Option<&'a str>,
     pub attempt: Option<u32>,
+    /// Normalized by `attributes`: "US", "US-CA", plan as sent.
+    pub country: Option<&'a str>,
+    pub region: Option<&'a str>,
+    pub plan: Option<&'a str>,
+    /// The namespace's segments that the config's rules refer to (see `referenced`).
+    pub segments: &'a Segments,
 }
 
 #[derive(Debug)]
 pub struct Outcome {
     pub variant: String,
     pub reason: &'static str,
+    /// 0-based index of the targeting rule that matched.
+    pub rule: Option<usize>,
+}
+
+/// (country, region, plan)
+pub type Attributes = (Option<String>, Option<String>, Option<String>);
+
+/// Normalizes caller-sent targeting attributes. Country and region are case-insensitive;
+/// region is an opaque sub-country identifier, such as `US-CA` or `asia-south1`.
+pub fn attributes(
+    country: Option<&str>,
+    region: Option<&str>,
+    plan: Option<&str>,
+) -> Result<Attributes, EvalError> {
+    fn some(x: Option<&str>) -> Option<&str> {
+        x.map(str::trim).filter(|x| !x.is_empty())
+    }
+    let country = some(country).map(str::to_ascii_uppercase);
+    if let Some(c) = country.as_deref().filter(|c| !valid_country(c)) {
+        return Err(EvalError::Invalid(format!(
+            "country '{c}' is not an ISO 3166-1 alpha-2 code (e.g. US)"
+        )));
+    }
+    let region = some(region).map(str::to_ascii_uppercase);
+    if let Some(r) = region.as_deref().filter(|r| !valid_region(r)) {
+        return Err(EvalError::Invalid(format!(
+            "invalid region '{r}': use 1-64 letters, digits, '-', '_' or '.'"
+        )));
+    }
+    let plan = some(plan).map(str::to_string);
+    if let Some(p) = plan.as_deref().filter(|p| !valid_plan(p)) {
+        return Err(EvalError::Invalid(format!("invalid plan name '{p}'")));
+    }
+    Ok((country, region, plan))
+}
+
+/// Every non-empty list must contain the subject's value; an empty list means "any".
+fn attrs_match(c: &[String], r: &[String], p: &[String], ctx: &Ctx) -> bool {
+    let has = |list: &[String], v: Option<&str>, fold_case: bool| {
+        list.is_empty()
+            || v.is_some_and(|v| {
+                list.iter().any(|x| {
+                    if fold_case {
+                        x.eq_ignore_ascii_case(v)
+                    } else {
+                        x == v
+                    }
+                })
+            })
+    };
+    has(c, ctx.country, false) && has(r, ctx.region, true) && has(p, ctx.plan, false)
+}
+
+/// Names of the segments a config's rules use, for loading before `evaluate`.
+pub fn referenced(cfg: &EnvConfig) -> std::collections::BTreeSet<&str> {
+    cfg.rules
+        .iter()
+        .flat_map(|r| r.segments.iter().map(String::as_str))
+        .collect()
+}
+
+/// Whether the subject is in segment `name`. None = cannot tell: the segment (or one it nests) is missing, or the
+/// nesting is too deep or loops. Callers treat that as "the rule does not match", never as a match.
+fn in_segment(name: &str, ctx: &Ctx, depth: usize) -> Option<bool> {
+    if depth >= MAX_SEGMENT_CHAIN {
+        return None;
+    }
+    let s = ctx.segments.get(name)?;
+    let mut nested = s.segments.is_empty();
+    for n in &s.segments {
+        nested |= in_segment(n, ctx, depth + 1)?; // no short-circuit: a missing one anywhere fails the whole check
+    }
+    Some((nested && attrs_match(&s.countries, &s.regions, &s.plans, ctx)) != s.negate)
+}
+
+fn matches(r: &Rule, ctx: &Ctx) -> bool {
+    // An unresolvable segment never matches, even when the rule is negated: failing open would serve
+    // "everyone not in <missing>".
+    let mut in_any = r.segments.is_empty();
+    for n in &r.segments {
+        match in_segment(n, ctx, 0) {
+            Some(b) => in_any |= b,
+            None => return false,
+        }
+    }
+    (in_any && attrs_match(&r.countries, &r.regions, &r.plans, ctx)) != r.negate
 }
 
 #[derive(Debug)]
@@ -96,7 +188,11 @@ pub fn evaluate(
     now: DateTime<Utc>,
 ) -> Result<Outcome, EvalError> {
     let out = |variant: String, reason: &'static str| -> Result<Outcome, EvalError> {
-        Ok(Outcome { variant, reason })
+        Ok(Outcome {
+            variant,
+            reason,
+            rule: None,
+        })
     };
     let off = || cfg.off_variant.clone().unwrap_or_else(|| "false".into());
     if !cfg.enabled {
@@ -114,6 +210,23 @@ pub fn evaluate(
         }
     };
 
+    if let Some((i, r)) = cfg.rules.iter().enumerate().find(|(_, r)| matches(r, ctx)) {
+        let (variant, reason) = match (&r.variant, &r.buckets) {
+            (Some(v), _) => (v.clone(), "rule"),
+            (None, Some(b)) => (
+                pick(&weights(b), point(&Stickiness::Id)?),
+                "rule_percentage",
+            ),
+            (None, None) => {
+                return Err(EvalError::Invalid(format!("rule {} serves nothing", i + 1)));
+            }
+        };
+        return Ok(Outcome {
+            variant,
+            reason,
+            rule: Some(i),
+        });
+    }
     match &cfg.strategy {
         Strategy::Static { variant } => out(variant.clone(), "static"),
         Strategy::Percentage {
@@ -227,6 +340,7 @@ mod tests {
             salt: Some("s".into()),
             strategy,
             overrides: Default::default(),
+            rules: vec![],
         }
     }
     fn b(v: &[(&str, f64)]) -> Vec<Bucket> {
@@ -250,6 +364,10 @@ mod tests {
             &Ctx {
                 subject_id: id,
                 attempt,
+                country: None,
+                region: None,
+                plan: None,
+                segments: &Default::default(),
             },
             now,
         )
@@ -489,5 +607,247 @@ mod tests {
         c.enabled = false;
         let o = ev(&c, Some("x"), None, Utc::now()).unwrap();
         assert_eq!((o.variant.as_str(), o.reason), ("false", "disabled"));
+    }
+    fn rule(countries: &[&str], regions: &[&str], plans: &[&str], variant: &str) -> Rule {
+        let v = |x: &[&str]| x.iter().map(|s| s.to_string()).collect();
+        Rule {
+            description: String::new(),
+            countries: v(countries),
+            regions: v(regions),
+            plans: v(plans),
+            segments: vec![],
+            negate: false,
+            variant: Some(variant.into()),
+            buckets: None,
+        }
+    }
+    fn at(
+        c: &EnvConfig,
+        id: Option<&str>,
+        country: Option<&str>,
+        region: Option<&str>,
+        plan: Option<&str>,
+    ) -> Outcome {
+        let (country, region, plan) = attributes(country, region, plan).unwrap();
+        let ctx = Ctx {
+            subject_id: id,
+            attempt: None,
+            country: country.as_deref(),
+            region: region.as_deref(),
+            plan: plan.as_deref(),
+            segments: &Default::default(),
+        };
+        evaluate("default", "f", c, &ctx, Utc::now()).unwrap()
+    }
+    #[test]
+    fn rules_target_country_region_and_plan() {
+        let mut c = cfg(Strategy::Static {
+            variant: "false".into(),
+        });
+        c.rules = vec![
+            rule(&[], &["US-CA"], &[], "true"),
+            rule(&["DE", "FR"], &[], &["pro", "enterprise"], "true"),
+        ];
+        let v = |c: &EnvConfig, country, region, plan| {
+            let o = at(c, None, country, region, plan);
+            (o.variant, o.reason, o.rule)
+        };
+        // regions are case-insensitive opaque identifiers
+        assert_eq!(
+            v(&c, Some("us"), Some("us-ca"), None),
+            ("true".into(), "rule", Some(0))
+        );
+        assert_eq!(v(&c, Some("US"), Some("NY"), None).1, "static");
+        assert_eq!(v(&c, None, Some("asia-south1"), None).1, "static");
+        // countries AND plans
+        assert_eq!(v(&c, Some("DE"), None, Some("pro")).2, Some(1));
+        assert_eq!(v(&c, Some("DE"), None, Some("free")).1, "static");
+        assert_eq!(v(&c, Some("DE"), None, None).1, "static");
+        // Region does not imply or constrain country.
+        assert_eq!(v(&c, None, Some("FR-75"), Some("enterprise")).1, "static");
+        // negate: everyone outside the US
+        c.rules = vec![Rule {
+            negate: true,
+            ..rule(&["US"], &[], &[], "true")
+        }];
+        assert_eq!(v(&c, Some("GB"), None, None).1, "rule");
+        assert_eq!(v(&c, None, None, None).1, "rule");
+        assert_eq!(v(&c, Some("US"), None, None).1, "static");
+        // overrides still win, disabled still wins
+        c.overrides.insert("qa".into(), "false".into());
+        assert_eq!(
+            at(&c, Some("qa"), Some("GB"), None, None).reason,
+            "override"
+        );
+        c.enabled = false;
+        assert_eq!(at(&c, None, Some("GB"), None, None).reason, "disabled");
+    }
+    #[test]
+    fn rule_percentage_is_sticky_and_needs_subject() {
+        let mut c = cfg(Strategy::Static {
+            variant: "false".into(),
+        });
+        c.rules = vec![Rule {
+            variant: None,
+            buckets: Some(b(&[("true", 20.0), ("false", 80.0)])),
+            ..rule(&[], &[], &["pro"], "")
+        }];
+        let n = (0..10_000)
+            .filter(|i| at(&c, Some(&format!("u{i}")), None, None, Some("pro")).variant == "true")
+            .count();
+        assert!((1800..2200).contains(&n), "{n}");
+        let ctx = Ctx {
+            subject_id: None,
+            attempt: None,
+            country: None,
+            region: None,
+            plan: Some("pro"),
+            segments: &Default::default(),
+        };
+        assert!(matches!(
+            evaluate("default", "f", &c, &ctx, Utc::now()),
+            Err(EvalError::Missing("subject_id"))
+        ));
+    }
+    #[test]
+    fn attributes_are_checked() {
+        assert!(attributes(Some("USA"), None, None).is_err());
+        assert!(attributes(None, Some(""), None).is_ok());
+        assert!(attributes(Some("US"), Some("asia/south1"), None).is_err());
+        assert!(attributes(Some("US"), Some("DE-BY"), None).is_ok());
+        assert!(attributes(None, None, Some("pro plan")).is_err());
+        assert_eq!(
+            attributes(Some(" in "), Some("asia-south1"), Some("pro")).unwrap(),
+            (
+                Some("IN".into()),
+                Some("ASIA-SOUTH1".into()),
+                Some("pro".into())
+            )
+        );
+    }
+    #[test]
+    fn rules_use_named_segments() {
+        let seg = |c: &[&str], r: &[&str], p: &[&str]| Segment {
+            countries: c.iter().map(|x| x.to_string()).collect(),
+            regions: r.iter().map(|x| x.to_string()).collect(),
+            plans: p.iter().map(|x| x.to_string()).collect(),
+            ..Default::default()
+        };
+        let segments: Segments = [
+            ("eu-paid".to_string(), seg(&["DE", "FR"], &[], &["pro"])),
+            ("california".to_string(), seg(&[], &["US-CA"], &[])),
+        ]
+        .into();
+        let run = |c: &EnvConfig, country, region, plan| {
+            let (country, region, plan) = attributes(country, region, plan).unwrap();
+            let ctx = Ctx {
+                subject_id: None,
+                attempt: None,
+                country: country.as_deref(),
+                region: region.as_deref(),
+                plan: plan.as_deref(),
+                segments: &segments,
+            };
+            evaluate("default", "f", c, &ctx, Utc::now())
+                .unwrap()
+                .reason
+        };
+        let mut c = cfg(Strategy::Static {
+            variant: "false".into(),
+        });
+        let with = |names: &[&str], plans: &[&str], negate| Rule {
+            segments: names.iter().map(|x| x.to_string()).collect(),
+            negate,
+            ..rule(&[], &[], plans, "true")
+        };
+        // inside a segment: its own lists are ANDed (country AND plan)
+        c.rules = vec![with(&["eu-paid"], &[], false)];
+        assert_eq!(run(&c, Some("DE"), None, Some("pro")), "rule");
+        assert_eq!(run(&c, Some("DE"), None, Some("free")), "static");
+        assert_eq!(run(&c, Some("US"), None, Some("pro")), "static");
+        // several segments: any one is enough
+        c.rules = vec![with(&["eu-paid", "california"], &[], false)];
+        assert_eq!(run(&c, Some("US"), Some("US-CA"), None), "rule");
+        // segment AND the rule's own lists
+        c.rules = vec![with(&["eu-paid", "california"], &["pro"], false)];
+        assert_eq!(run(&c, Some("US"), Some("US-CA"), None), "static");
+        assert_eq!(run(&c, Some("US"), Some("US-CA"), Some("pro")), "rule");
+        // negate flips the whole condition
+        c.rules = vec![with(&["eu-paid"], &[], true)];
+        assert_eq!(run(&c, Some("US"), None, None), "rule");
+        assert_eq!(run(&c, Some("DE"), None, Some("pro")), "static");
+        // a missing segment never matches, negated or not
+        c.rules = vec![with(&["gone"], &[], false), with(&["gone"], &[], true)];
+        assert_eq!(run(&c, Some("US"), None, None), "static");
+        assert_eq!(referenced(&c).into_iter().collect::<Vec<_>>(), ["gone"]);
+    }
+    #[test]
+    fn segments_nest_and_negate() {
+        let seg = |c: &[&str], p: &[&str], nested: &[&str], negate| Segment {
+            countries: c.iter().map(|x| x.to_string()).collect(),
+            plans: p.iter().map(|x| x.to_string()).collect(),
+            segments: nested.iter().map(|x| x.to_string()).collect(),
+            negate,
+            ..Default::default()
+        };
+        let segments: Segments = [
+            ("eu".to_string(), seg(&["DE", "FR"], &[], &[], false)),
+            ("paid".to_string(), seg(&[], &["pro"], &[], false)),
+            ("eu-paid".to_string(), seg(&[], &[], &["eu"], false)),
+            ("not-us".to_string(), seg(&["US"], &[], &[], true)),
+            // nested AND own lists: in eu or paid, and on plan pro
+            (
+                "mix".to_string(),
+                seg(&[], &["pro"], &["eu", "paid"], false),
+            ),
+            // negated nesting: neither eu nor paid
+            ("neither".to_string(), seg(&[], &[], &["eu", "paid"], true)),
+            ("loop-a".to_string(), seg(&[], &[], &["loop-b"], false)),
+            ("loop-b".to_string(), seg(&[], &[], &["loop-a"], false)),
+            ("broken".to_string(), seg(&[], &[], &["gone"], false)),
+        ]
+        .into();
+        let mut c = cfg(Strategy::Static {
+            variant: "false".into(),
+        });
+        let mut run = |name: &str, negate, country, plan| {
+            c.rules = vec![Rule {
+                segments: vec![name.into()],
+                negate,
+                ..rule(&[], &[], &[], "true")
+            }];
+            let (country, region, plan) = attributes(country, None, plan).unwrap();
+            let ctx = Ctx {
+                subject_id: None,
+                attempt: None,
+                country: country.as_deref(),
+                region: region.as_deref(),
+                plan: plan.as_deref(),
+                segments: &segments,
+            };
+            evaluate("default", "f", &c, &ctx, Utc::now())
+                .unwrap()
+                .reason
+                == "rule"
+        };
+        assert!(run("eu-paid", false, Some("DE"), None)); // through the nested segment
+        assert!(!run("eu-paid", false, Some("US"), None));
+        // segment-level negate
+        assert!(run("not-us", false, Some("GB"), None));
+        assert!(!run("not-us", false, Some("US"), None));
+        // negate on the segment and on the rule cancel out
+        assert!(run("not-us", true, Some("US"), None));
+        // nested segments are OR, own lists are AND
+        assert!(run("mix", false, Some("DE"), Some("pro")));
+        assert!(!run("mix", false, Some("DE"), Some("free")));
+        assert!(run("mix", false, None, Some("pro")));
+        // a negated segment over nested ones
+        assert!(run("neither", false, Some("US"), Some("free")));
+        assert!(!run("neither", false, Some("DE"), Some("free")));
+        // loops, missing nested segments and unknown names never match, negated or not
+        for n in ["loop-a", "broken", "nope"] {
+            assert!(!run(n, false, Some("DE"), None), "{n}");
+            assert!(!run(n, true, Some("DE"), None), "{n} negated");
+        }
     }
 }

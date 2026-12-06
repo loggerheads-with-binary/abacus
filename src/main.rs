@@ -15,6 +15,7 @@ mod notice;
 mod paging;
 mod passkeys;
 mod schemas;
+mod segments;
 mod system;
 mod tags;
 mod users;

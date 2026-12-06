@@ -53,6 +53,8 @@ tags:
     description: Flag definitions and their per-environment configuration.
   - name: Environments & namespaces
     description: The two axes flags live on. Creating either needs an admin.
+  - name: Segments
+    description: Named, reusable groups of countries, regions and plans that targeting rules refer to.
   - name: Promotion
     description: Copy configuration from one environment to another, with a dry-run preview.
   - name: Approvals
@@ -125,7 +127,7 @@ paths:
       summary: Evaluate a flag for a subject
       description: |
         Resolves the variant for `flag` in `environment`. Order of precedence: environment **disabled** → `off_variant`;
-        then a per-subject **override**; then the **strategy**.
+        then a per-subject **override**; then the first matching **targeting rule** (by `country`, `region`, `plan`); then the **strategy**.
 
         What the request must contain depends on the strategy:
 
@@ -967,7 +969,8 @@ paths:
       summary: Evaluation analytics
       description: |
         Counts of served evaluations for a namespace (optionally one flag / environment): total, a time series per variant
-        (`bucket` = hour or day), and breakdowns by variant, reason, flag, environment, API key and key/client name.
+        (`bucket` = hour or day), and breakdowns by variant, reason, flag, environment, API key, country, region, plan and key/client name
+        (`by_country`, `by_region`, `by_plan`; `null` key = not sent).
         **Access:** you can read the namespace; without `env`, only environments you can read are included.
       parameters:
         - { name: namespace, in: query, required: true, schema: { type: string } }
@@ -1015,6 +1018,9 @@ paths:
         - { name: key_name, in: query, schema: { type: string } }
         - { name: client_name, in: query, schema: { type: string } }
         - { name: ip, in: query, schema: { type: string } }
+        - { name: country, in: query, schema: { type: string }, description: 'Exact, normalized: `US`.' }
+        - { name: region, in: query, schema: { type: string }, description: 'Exact, normalized: `US-CA`.' }
+        - { name: plan, in: query, schema: { type: string } }
         - { name: tag, in: query, schema: { type: string }, description: 'Only calls carrying this tag, e.g. `test`.' }
         - { name: exclude_test, in: query, schema: { type: boolean }, description: Leave out calls tagged `test`. }
         - { name: event_id, in: query, schema: { type: string }, description: Contains-match; `%` and `_` are literal. }
@@ -1054,7 +1060,7 @@ paths:
       description: |
         Runs one `SELECT` (or `WITH ... SELECT`) over a table named `access_log`. The table holds the newest entries (up to
         20,000) in the scope you ask for and may read: namespace, optionally flag, environment and a time range. Columns:
-        `id, ts, namespace, flag, env, event_id, subject_id, attempt, variant, value, reason, version, actor`.
+        `id, ts, namespace, flag, env, event_id, subject_id, attempt, variant, value, reason, version, actor, outcome, key_name, client_name, ip, tags, country, region, plan`.
 
         The name `access_log` is a CTE over just those rows (nothing is copied), so other namespaces' logs are out of
         reach; schema-qualified names such as `main.access_log` are rejected. Other tables (users, sessions, keys) are
@@ -1871,6 +1877,96 @@ paths:
       description: '**Access:** admin. 409 while any flag uses it.'
       responses:
         '200': { description: Deleted. }
+  /v1/namespaces/{ns}/segments:
+    parameters:
+      - { name: ns, in: path, required: true, schema: { type: string } }
+    get:
+      tags: [Segments]
+      operationId: listSegments
+      summary: List the segments of a namespace
+      description: |
+        **Access:** read access to the namespace. Each segment lists `used_by`: the flag configs whose rules name it.
+      responses:
+        '200':
+          description: Segments, by name.
+          content:
+            application/json:
+              schema: { type: array, items: { $ref: '#/components/schemas/SegmentInfo' } }
+    post:
+      tags: [Segments]
+      operationId: createSegment
+      summary: Create a segment
+      description: |
+        A segment applies to every environment of its namespace at once, so this needs write access to the namespace in
+        **all** environments, and no approval requirement on any environment. Needs at least one country, region or plan.
+        A subject is in the segment when it matches every list that is filled in, and is in at least one nested segment if any are listed.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/SegmentBody' }
+            example: { name: eu-paying, countries: [DE, FR, NL], plans: [pro, enterprise] }
+      responses:
+        '200': { description: 'Created: `{ name, version }`.' }
+        '400': { $ref: '#/components/responses/MalformedBody' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '409': { description: A segment with that name already exists in the namespace. }
+  /v1/namespaces/{ns}/segments/export:
+    parameters:
+      - { name: ns, in: path, required: true, schema: { type: string } }
+    get:
+      tags: [Segments]
+      operationId: exportSegments
+      summary: Export a namespace's segments
+      description: '**Access:** read access to the namespace. The document can be sent to `import` as it is, in this or another namespace.'
+      responses:
+        '200':
+          description: '`{ format: abacus-segments, version: 1, namespace, exported_at, segments: [...] }`.'
+  /v1/namespaces/{ns}/segments/import:
+    parameters:
+      - { name: ns, in: path, required: true, schema: { type: string } }
+    post:
+      tags: [Segments]
+      operationId: importSegments
+      summary: Import segments
+      description: |
+        Same access as creating a segment. All or nothing: if any segment is invalid, or the result would contain a loop,
+        an unknown nested name or nesting deeper than 5 levels, nothing is written. Nested segments may be listed in any order.
+        Each created or updated segment gets its own audit entry. At most 500 segments. The names `import` and `export` are reserved.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/SegmentImport' }
+      responses:
+        '200': { description: '`{ dry_run, created: [], updated: [], skipped: [] }`.' }
+        '400': { $ref: '#/components/responses/MalformedBody' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+  /v1/namespaces/{ns}/segments/{name}:
+    parameters:
+      - { name: ns, in: path, required: true, schema: { type: string } }
+      - { name: name, in: path, required: true, schema: { type: string } }
+    put:
+      tags: [Segments]
+      operationId: updateSegment
+      summary: Replace a segment's lists and description
+      description: Same access as creating one. The name cannot change. Every flag that uses the segment is affected immediately. The change is audited with the old and new lists.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/SegmentBody' }
+      responses:
+        '200': { description: 'Updated: `{ name, version }`.' }
+        '404': { description: No such segment. }
+    delete:
+      tags: [Segments]
+      operationId: deleteSegment
+      summary: Delete a segment
+      description: Same access as creating one. **409** while any flag config or other segment still names it; the message lists some of them.
+      responses:
+        '200': { description: 'Deleted: `{ deleted }`.' }
+        '409': { description: Still used by flag configs. }
   /v1/system/test-email:
     post:
       tags: [System]
@@ -2296,7 +2392,66 @@ components:
           default: {}
           description: '`subject_id` → variant. Checked before the strategy (reason `override`).'
           additionalProperties: { type: string }
+        rules:
+          type: array
+          maxItems: 100
+          default: []
+          description: Targeting rules, checked in order after overrides and before the strategy. First match wins. Omitted when empty.
+          items: { $ref: '#/components/schemas/Rule' }
+    Rule:
+      type: object
+      description: |
+        Matches when every non-empty list contains the subject's attribute (AND across lists, OR within one). `segments` counts as
+        one more list: the subject must be in any of the named segments. Needs at least one country, region, plan or segment, and
+        exactly one of `variant` or `buckets`. A rule naming a segment that no longer exists never matches, even with `negate`.
+      properties:
+        description: { type: string }
+        countries: { type: array, items: { type: string, pattern: '^[A-Z]{2}$' }, description: ISO 3166-1 alpha-2. }
+        regions: { type: array, items: { type: string, pattern: '^[A-Za-z0-9_.-]{1,64}$' }, description: Opaque sub-country or provider region identifier. }
+        plans: { type: array, items: { type: string, pattern: '^[A-Za-z0-9_.-]{1,64}$' } }
+        segments:
+          type: array
+          maxItems: 20
+          items: { type: string }
+          description: Names of segments in the flag's namespace. Matches when the subject is in any of them. The segment must exist when the config is saved.
+        negate: { type: boolean, default: false, description: Serve when the subject does not match. }
+        variant: { type: string }
+        buckets: { type: array, items: { $ref: '#/components/schemas/Bucket' }, description: Percentage split; needs `subject_id`. }
 
+    SegmentBody:
+      type: object
+      properties:
+        name: { type: string, description: 'Create only. a-z 0-9 - _ . up to 64 characters.' }
+        description: { type: string, maxLength: 1000 }
+        countries: { type: array, items: { type: string, pattern: '^[A-Z]{2}$' } }
+        regions: { type: array, items: { type: string, pattern: '^[A-Za-z0-9_.-]{1,64}$' } }
+        plans: { type: array, items: { type: string, pattern: '^[A-Za-z0-9_.-]{1,64}$' } }
+        segments:
+          type: array
+          maxItems: 20
+          items: { type: string }
+          description: Nested segments of the same namespace. With any listed, the subject must also be in at least one. No loops, at most 5 levels deep.
+        negate: { type: boolean, default: false, description: 'In the segment when the subject does NOT match the lists and nested segments.' }
+    SegmentInfo:
+      allOf:
+        - $ref: '#/components/schemas/SegmentBody'
+        - type: object
+          properties:
+            version: { type: integer, format: int64 }
+            created_by: { type: [string, 'null'] }
+            updated_at: { type: string }
+            used_by:
+              type: array
+              items: { type: object, properties: { flag: { type: string }, env: { type: string } } }
+            used_by_segments: { type: array, items: { type: string }, description: Segments that nest this one. }
+    SegmentImport:
+      type: object
+      required: [segments]
+      description: An export document is accepted as it is (`format`, `version`, `namespace` are ignored).
+      properties:
+        segments: { type: array, maxItems: 500, items: { $ref: '#/components/schemas/SegmentBody' } }
+        overwrite: { type: boolean, default: false, description: Replace segments that already exist. Otherwise they are skipped. }
+        dry_run: { type: boolean, default: false, description: Validate and report only. }
     VersionedConfig:
       type: object
       required: [version, config]
@@ -2317,9 +2472,10 @@ components:
     # ---- evaluate
     EvalReason:
       type: string
-      enum: [disabled, override, static, percentage, phased, rotation, rotation_exhausted, scheduled, window, window_off, before_first_phase]
+      enum: [disabled, override, rule, rule_percentage, static, percentage, phased, rotation, rotation_exhausted, scheduled, window, window_off, before_first_phase]
       description: |
-        Why this variant: `disabled` (kill switch), `override` (per-subject override), `static`, `percentage`, `phased`,
+        Why this variant: `disabled` (kill switch), `override` (per-subject override), `rule` / `rule_percentage`
+        (a targeting rule's variant / split), `static`, `percentage`, `phased`,
         `rotation` (within the variant list), `rotation_exhausted` (past the list; see `after`), `scheduled`,
         `before_first_phase` (a phased rollout has not started).
 
@@ -2332,6 +2488,9 @@ components:
         flag: { type: string }
         subject_id: { type: [string, 'null'], description: Hash input for stickiness and rotation. Required by most strategies. }
         attempt: { type: [integer, 'null'], format: int32, minimum: 1, description: 1-based attempt counter. Required by `rotation`. }
+        country: { type: [string, 'null'], description: 'ISO 3166-1 alpha-2, e.g. `US`. Case-insensitive.' }
+        region: { type: [string, 'null'], description: 'Opaque sub-country or provider region, e.g. `US-CA` or `asia-south1`. Case-insensitive.' }
+        plan: { type: [string, 'null'], description: Plan name, matched exactly by targeting rules. }
         event_id: { type: [string, 'null'], description: Opaque correlation id, echoed back and written to the server logs. }
         kind: { type: [string, 'null'], enum: [boolean, multivariate, null], description: The kind of flag you expect. A mismatch returns 400. }
         tags: { type: array, maxItems: 5, items: { type: string, pattern: '^[a-z0-9_-]{1,32}$' }, description: 'Stored with the access log row. The dashboard''s Try it sends `["test"]`.' }
@@ -2347,6 +2506,7 @@ components:
         variant: { type: string, description: The variant key. }
         value: { description: The variant's JSON value. }
         reason: { $ref: '#/components/schemas/EvalReason' }
+        rule: { type: [integer, 'null'], description: 0-based index of the targeting rule that matched. }
         version: { type: integer, format: int64, description: Config version that produced the answer. }
 
     # ---- promote
@@ -2424,6 +2584,9 @@ components:
         client_name: { type: [string, 'null'], description: The `X-Client-Name` header. }
         ip: { type: [string, 'null'] }
         tags: { type: array, items: { type: string } }
+        country: { type: [string, 'null'], description: 'Country the call sent (or implied by its region), e.g. `US`.' }
+        region: { type: [string, 'null'], description: 'Region the call sent, normalized, e.g. `US-CA`.' }
+        plan: { type: [string, 'null'], description: Plan the call sent. }
 
     AccessLogQuery:
       type: object

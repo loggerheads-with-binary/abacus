@@ -53,6 +53,7 @@ pub fn router(s: AppState) -> Router {
         .merge(approvals::routes())
         .merge(crate::accesslog::routes())
         .merge(schemas::routes())
+        .merge(crate::segments::routes())
         .merge(tags::routes())
         .merge(crate::system::routes())
         .merge(crate::notice::routes())
@@ -937,6 +938,7 @@ async fn put_config(
         return Err(AppError::NotFound("environment not found".into()));
     }
     b.config.validate(&flag).map_err(AppError::BadRequest)?;
+    crate::segments::check_refs(&c, &ns, &b.config).await?;
     let tx = c
         .transaction_with_behavior(TransactionBehavior::Immediate)
         .await?;
@@ -1175,6 +1177,10 @@ struct EvalBody {
     subject_id: Option<String>,
     /// 1-based attempt counter. Required by rotation.
     attempt: Option<u32>,
+    /// Targeting attributes: ISO 3166-1 country, opaque sub-country or provider region, plan name.
+    country: Option<String>,
+    region: Option<String>,
+    plan: Option<String>,
     /// Opaque correlation id, echoed back and written to the logs.
     event_id: Option<String>,
     /// What the caller believes the flag is: `boolean` or `multivariate` (A/B). A mismatch is a 400.
@@ -1203,6 +1209,8 @@ async fn evaluate(
         .ok_or_else(|| bad("environment is required: this key has no default environment"))?;
     forbid_unless(p.can_read(&namespace, Some(&environment)))?;
     crate::accesslog::check_tags(&b.tags)?;
+    let (country, region, plan) =
+        eval::attributes(b.country.as_deref(), b.region.as_deref(), b.plan.as_deref())?;
     let client = crate::accesslog::Client {
         name: crate::accesslog::client_name(&h),
         ip: crate::accesslog::client_ip(&h, peer),
@@ -1224,6 +1232,9 @@ async fn evaluate(
             actor: p.actor.clone(),
             outcome,
             client: client.clone(),
+            country: country.clone(),
+            region: region.clone(),
+            plan: plan.clone(),
         })
     };
     let Some(flag) = s.cache.flag(&s.db, &namespace, &b.flag).await? else {
@@ -1261,9 +1272,14 @@ async fn evaluate(
         .config(&s.db, &namespace, &b.flag, &environment)
         .await?
         .ok_or_else(|| AppError::NotFound("flag has no config in this environment".into()))?;
+    let segments = crate::segments::load_for(&s.cache, &s.db, &namespace, &cfg).await?;
     let ctx = eval::Ctx {
+        segments: &segments,
         subject_id: b.subject_id.as_deref(),
         attempt: b.attempt,
+        country: country.as_deref(),
+        region: region.as_deref(),
+        plan: plan.as_deref(),
     };
     let out = eval::evaluate(&namespace, &b.flag, &cfg, &ctx, Utc::now())?;
     let value = flag
@@ -1289,11 +1305,14 @@ async fn evaluate(
         actor: p.actor.clone(),
         outcome: "ok",
         client,
+        country,
+        region,
+        plan,
     });
     tracing::info!(event_id = b.event_id.as_deref(), namespace = %namespace, environment = %environment, flag = %b.flag, variant = %out.variant, reason = out.reason, version, "evaluated");
     Ok(Json(json!({
         "event_id": b.event_id, "namespace": namespace, "environment": environment, "flag": b.flag,
-        "variant": out.variant, "value": value, "reason": out.reason, "version": version,
+        "variant": out.variant, "value": value, "reason": out.reason, "rule": out.rule, "version": version,
     })))
 }
 

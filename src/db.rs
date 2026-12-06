@@ -228,6 +228,23 @@ pub async fn audit(
     Ok(())
 }
 
+/// One segment and its version (millisecond timestamp), or None.
+pub async fn get_segment(
+    c: &Connection,
+    ns: &str,
+    name: &str,
+) -> Result<Option<(i64, Segment)>, AppError> {
+    let mut r = c
+        .query(
+            "SELECT version, definition FROM segments WHERE namespace = ?1 AND name = ?2",
+            params![ns, name],
+        )
+        .await?;
+    match r.next().await? {
+        Some(r) => Ok(Some((r.get::<i64>(0)?, serde_json::from_str(&s(&r, 1)?)?))),
+        None => Ok(None),
+    }
+}
 /// users.id of whoever created a flag. None when unknown (flags made before 0012, or by a key without an owner).
 pub async fn flag_created_by(
     c: &Connection,
