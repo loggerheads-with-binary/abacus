@@ -14,6 +14,7 @@ import Flags from "./pages/Flags";
 import Keys from "./pages/Keys";
 import Landing from "./pages/Landing";
 import Overview from "./pages/Overview";
+import Segments from "./pages/Segments";
 import System from "./pages/System";
 import Users from "./pages/Users";
 
@@ -53,6 +54,7 @@ export default function App() {
         <Route path="overview" element={<Overview />} />
         <Route path="flags" element={<Flags />} />
         <Route path="flags/:ns/:key" element={<FlagDetail />} />
+        <Route path="segments" element={<Segments />} />
         <Route path="approvals" element={<Approvals />} />
         <Route path="analytics" element={<Analytics />} />
         <Route path="audit" element={<Audit />} />

@@ -22,7 +22,8 @@ Before any strategy runs, the [config](/docs/flags/#config-fields) is checked in
 
 1. `enabled: false` returns `off_variant` (reason `disabled`).
 2. An entry in `overrides` for the request's `subject_id` returns that variant (reason `override`).
-3. The strategy runs.
+3. The first matching [targeting rule](/docs/targeting/) (country, region, plan) returns its variant (reason `rule` or `rule_percentage`).
+4. The strategy runs.
 
 ## Choosing one
 

@@ -137,6 +137,9 @@ export default function Analytics() {
                 <Breakdown title="By flag" rows={s.by_flag} />
                 <Breakdown title="By environment" rows={s.by_env} />
                 <Breakdown title="By API key" rows={s.by_key} />
+                <Breakdown title="By country" rows={s.by_country} />
+                <Breakdown title="By region" rows={s.by_region} />
+                <Breakdown title="By plan" rows={s.by_plan} />
                 <Breakdown title="By key / client name" rows={s.by_client} />
               </SimpleGrid>
             </Stack>

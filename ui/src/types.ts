@@ -93,6 +93,43 @@ export interface EnvConfig {
   salt: string | null;
   strategy: Strategy;
   overrides: Record<string, string>;
+  /** Targeting rules, first match wins. Omitted by the API when empty. */
+  rules?: Rule[];
+}
+
+/** A named, reusable group of countries, regions and plans, per namespace. */
+export interface Segment {
+  name: string;
+  description: string;
+  countries: string[];
+  regions: string[];
+  plans: string[];
+  /** Nested segments: the subject must also be in at least one of them. */
+  segments: string[];
+  /** In the segment when it does NOT match the rest. */
+  negate: boolean;
+  /** Other segments that nest this one. */
+  used_by_segments: string[];
+  updated_at: string;
+  created_by: string | null;
+  /** Flag configs that use it. */
+  used_by: { flag: string; env: string }[];
+}
+
+/** Matches when every non-empty list contains the subject's attribute. */
+export interface Rule {
+  description?: string;
+  /** ISO 3166-1 alpha-2, e.g. "US". */
+  countries?: string[];
+  /** Opaque sub-country or provider region, e.g. "US-CA" or "asia-south1". */
+  regions?: string[];
+  plans?: string[];
+  /** Names of segments in the flag's namespace; matches when the subject is in any. */
+  segments?: string[];
+  negate?: boolean;
+  /** Exactly one of variant / buckets. */
+  variant?: string;
+  buckets?: Bucket[];
 }
 
 /** A named JSON Schema A/B flags can be bound to. */
@@ -224,6 +261,8 @@ export interface EvaluateResult {
   variant: string;
   value: unknown;
   reason: string;
+  /** 0-based index of the targeting rule that matched, or null. */
+  rule: number | null;
   version: number;
 }
 
@@ -259,6 +298,10 @@ export interface AccessRow {
   ip: string | null;
   /** e.g. ["test"] for calls made from Try it. */
   tags: string[];
+  /** Targeting attributes the call sent, normalized ("US", "US-CA"). */
+  country: string | null;
+  region: string | null;
+  plan: string | null;
 }
 
 type Count = { key: string | null; count: number };
@@ -270,6 +313,9 @@ export interface Stats {
   by_flag: Count[];
   by_env: Count[];
   by_key: Count[];
+  by_country: Count[];
+  by_region: Count[];
+  by_plan: Count[];
   by_client: Count[];
 }
 

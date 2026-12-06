@@ -1,6 +1,6 @@
 import { ActionIcon, Alert, Badge, Button, Code, Group, Paper, Select, Stack, Switch, Text, Textarea, TextInput } from "@mantine/core";
 import { Tabs } from "./kit/Tabs";
-import { IconAdjustments, IconDeviceFloppy, IconInfoCircle, IconLock, IconPlus, IconTrash, IconUserCheck } from "@tabler/icons-react";
+import { IconAdjustments, IconDeviceFloppy, IconInfoCircle, IconLock, IconPlus, IconTarget, IconTrash, IconUserCheck } from "@tabler/icons-react";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { useState, type ReactNode } from "react";
 import { put } from "../api";
@@ -8,6 +8,7 @@ import type { EnvConfig, Flag } from "../types";
 import { notifyError, notifyOk } from "../util";
 import { EvaluatePanel } from "./EvaluatePanel";
 import { defaultStrategy, StrategyEditor } from "./StrategyEditor";
+import { TargetingEditor } from "./TargetingEditor";
 
 export function defaultConfig(flag: Flag): EnvConfig {
   return {
@@ -69,7 +70,7 @@ interface Props {
   extraTabs?: ExtraTab[];
 }
 
-const EDITING = ["config", "overrides", "json"];
+const EDITING = ["config", "targeting", "overrides", "json"];
 
 /**
  * One flag in one environment, split into sections. The form state lives here, so moving between
@@ -86,6 +87,7 @@ export function ConfigEditor({ flag, env, existing, locked, extraTabs = [] }: Pr
   const keys = flag.kind === "boolean" ? ["true", "false"] : flag.variants.map((v) => v.key);
   const dirty = JSON.stringify(cfg) !== JSON.stringify(initial) || !existing;
   const overrides = Object.keys(cfg.overrides).length;
+  const rules = cfg.rules?.length ?? 0;
 
   const save = useMutation({
     mutationFn: (config: EnvConfig) => put<{ version: number }>(`/v1/namespaces/${flag.namespace}/flags/${flag.key}/envs/${env}`, { config, if_version: existing?.version ?? 0 }),
@@ -144,6 +146,9 @@ export function ConfigEditor({ flag, env, existing, locked, extraTabs = [] }: Pr
           <Tabs.Tab value="config" leftSection={<IconAdjustments size={16} />}>
             Configuration
           </Tabs.Tab>
+          <Tabs.Tab value="targeting" leftSection={<IconTarget size={16} />} rightSection={rules > 0 ? <Badge size="xs" circle>{rules}</Badge> : undefined}>
+            Targeting
+          </Tabs.Tab>
           <Tabs.Tab value="overrides" leftSection={<IconUserCheck size={16} />} rightSection={overrides > 0 ? <Badge size="xs" circle>{overrides}</Badge> : undefined}>
             Overrides
           </Tabs.Tab>
@@ -199,6 +204,20 @@ export function ConfigEditor({ flag, env, existing, locked, extraTabs = [] }: Pr
           </div>
         </Tabs.Panel>
 
+        <Tabs.Panel value="targeting" pt="md">
+          <Fields locked={locked}>
+            <Paper withBorder p="md">
+              <Text fw={500} size="sm" mb={4}>
+                Targeting rules
+              </Text>
+              <Text size="xs" c="dimmed" mb="xs">
+                Serve a variant by country, region or plan. Rules run in order after overrides and before the strategy; the first match wins. Within a rule every
+                filled list must match (any value in a list). Your service sends country, region and plan with each evaluation.
+              </Text>
+              <TargetingEditor ns={flag.namespace} keys={keys} value={cfg.rules ?? []} onChange={(r) => setCfg({ ...cfg, rules: r.length ? r : undefined })} />
+            </Paper>
+          </Fields>
+        </Tabs.Panel>
         <Tabs.Panel value="overrides" pt="md">
           <Fields locked={locked}>
             <Paper withBorder p="md">

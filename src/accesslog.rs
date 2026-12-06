@@ -79,6 +79,10 @@ pub struct Entry {
     pub actor: String,
     pub outcome: &'static str,
     pub client: Client,
+    /// Targeting attributes, normalized (see `eval::attributes`).
+    pub country: Option<String>,
+    pub region: Option<String>,
+    pub plan: Option<String>,
 }
 
 /// Who is calling, as far as the request says.
@@ -223,8 +227,8 @@ async fn insert(db: &Database, batch: &[(String, Entry)]) -> Result<(), AppError
         .await?;
     for (ts, e) in batch {
         tx.execute(
-            "INSERT INTO access_log(ts, namespace, flag, env, event_id, subject_id, attempt, variant, value, reason, version, actor, outcome, key_name, client_name, ip, tags)
-             VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14,?15,?16,?17)",
+            "INSERT INTO access_log(ts, namespace, flag, env, event_id, subject_id, attempt, variant, value, reason, version, actor, outcome, key_name, client_name, ip, tags, country, region, plan)
+             VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14,?15,?16,?17,?18,?19,?20)",
             params![
                 ts.as_str(),
                 e.namespace.as_str(),
@@ -242,7 +246,10 @@ async fn insert(db: &Database, batch: &[(String, Entry)]) -> Result<(), AppError
                 nullable(e.actor.strip_prefix("key:")),
                 nullable(e.client.name.as_deref()),
                 e.client.ip.as_str(),
-                serde_json::to_string(&e.client.tags)?
+                serde_json::to_string(&e.client.tags)?,
+                nullable(e.country.as_deref()),
+                nullable(e.region.as_deref()),
+                nullable(e.plan.as_deref())
             ],
         )
         .await?;
@@ -349,6 +356,9 @@ struct ListQ {
     key_name: Option<String>,
     client_name: Option<String>,
     ip: Option<String>,
+    country: Option<String>,
+    region: Option<String>,
+    plan: Option<String>,
     /// Only calls carrying this tag, e.g. test.
     tag: Option<String>,
     /// true = leave out calls tagged test.
@@ -361,7 +371,7 @@ struct ListQ {
     offset: Option<i64>,
 }
 
-const COLS: &str = "id, ts, namespace, flag, env, event_id, subject_id, attempt, variant, value, reason, version, actor, outcome, key_name, client_name, ip, tags";
+const COLS: &str = "id, ts, namespace, flag, env, event_id, subject_id, attempt, variant, value, reason, version, actor, outcome, key_name, client_name, ip, tags, country, region, plan";
 
 fn row_json(r: &libsql::Row) -> Result<Json_, AppError> {
     Ok(json!({
@@ -371,6 +381,7 @@ fn row_json(r: &libsql::Row) -> Result<Json_, AppError> {
         "reason": db::s(r, 10)?, "version": r.get::<i64>(11)?, "actor": db::s(r, 12)?,
         "outcome": db::s(r, 13)?, "key_name": db::opt(r, 14), "client_name": db::opt(r, 15), "ip": db::opt(r, 16),
         "tags": serde_json::from_str::<Json_>(&db::s(r, 17)?).unwrap_or(json!([])),
+        "country": db::opt(r, 18), "region": db::opt(r, 19), "plan": db::opt(r, 20),
     }))
 }
 
@@ -419,6 +430,9 @@ async fn list(State(s): State<AppState>, h: HeaderMap, Query(q): Query<ListQ>) -
         ("key_name", &q.key_name),
         ("client_name", &q.client_name),
         ("ip", &q.ip),
+        ("country", &q.country),
+        ("region", &q.region),
+        ("plan", &q.plan),
     ] {
         if let Some(v) = v.as_deref().filter(|v| !v.is_empty()) {
             sc.sql.push_str(&format!(" AND {col} = ?"));
@@ -429,7 +443,8 @@ async fn list(State(s): State<AppState>, h: HeaderMap, Query(q): Query<ListQ>) -
     let col = match q.sort.as_deref().unwrap_or("ts") {
         "ts" => "id",
         c @ ("event_id" | "subject_id" | "variant" | "reason" | "env" | "version" | "actor"
-        | "flag" | "attempt" | "key_name" | "client_name" | "ip") => c,
+        | "flag" | "attempt" | "key_name" | "client_name" | "ip" | "country" | "region"
+        | "plan") => c,
         _ => return Err(bad("unknown sort column")),
     };
     let dir = match q.order.as_deref().unwrap_or("desc") {
@@ -547,6 +562,9 @@ async fn stats(State(s): State<AppState>, h: HeaderMap, Query(q): Query<StatsQ>)
         "by_flag": counts(&c, &sc, "flag", 20).await?,
         "by_env": counts(&c, &sc, "env", 50).await?,
         "by_key": counts(&c, &sc, "key_name", 20).await?,
+        "by_country": counts(&c, &sc, "country", 50).await?,
+        "by_region": counts(&c, &sc, "region", 50).await?,
+        "by_plan": counts(&c, &sc, "plan", 50).await?,
         "by_client": counts(&c, &sc, "COALESCE(key_name, actor) || ' / ' || COALESCE(client_name, '(no client name)')", 20).await?,
     })))
 }
@@ -872,7 +890,8 @@ mod tests {
 
     const SCHEMA: &str = concat!(
         include_str!("../migrations/0004_access_log.sql"),
-        include_str!("../migrations/0007_access_log_clients.sql")
+        include_str!("../migrations/0007_access_log_clients.sql"),
+        include_str!("../migrations/0015_access_log_targeting.sql")
     );
 
     /// A real table with `n` rows in two namespaces: "default" (n rows) and "other" (5 rows the caller must never see).
@@ -905,6 +924,49 @@ mod tests {
         )
     }
 
+    #[tokio::test]
+    async fn targeting_attributes_are_stored() {
+        let path = std::env::temp_dir().join(format!("abacus-al-{}.db", std::process::id()));
+        let _ = std::fs::remove_file(&path);
+        let d = libsql::Builder::new_local(&path).build().await.unwrap();
+        d.connect().unwrap().execute_batch(SCHEMA).await.unwrap();
+        let e = |country: Option<&str>| Entry {
+            namespace: "default".into(),
+            flag: "f".into(),
+            env: "dev".into(),
+            event_id: None,
+            subject: None,
+            attempt: None,
+            variant: "true".into(),
+            value: "true".into(),
+            reason: "rule".into(),
+            version: 1,
+            actor: "key:ci".into(),
+            outcome: "ok",
+            client: Client::default(),
+            country: country.map(Into::into),
+            region: country.map(|c| format!("{c}-CA")),
+            plan: Some("pro".into()),
+        };
+        let ts = "2026-01-01T00:00:00.000Z".to_string();
+        insert(&d, &[(ts.clone(), e(Some("US"))), (ts, e(None))])
+            .await
+            .unwrap();
+        let c = d.connect().unwrap();
+        let mut r = c
+            .query(&format!("SELECT {COLS} FROM access_log ORDER BY id"), ())
+            .await
+            .unwrap();
+        let a = row_json(&r.next().await.unwrap().unwrap()).unwrap();
+        assert_eq!(
+            (&a["country"], &a["region"], &a["plan"]),
+            (&json!("US"), &json!("US-CA"), &json!("pro"))
+        );
+        let b = row_json(&r.next().await.unwrap().unwrap()).unwrap();
+        assert_eq!((&b["country"], &b["region"]), (&Json_::Null, &Json_::Null));
+        drop(r);
+        let _ = std::fs::remove_file(&path);
+    }
     async fn run(sql: &str) -> Result<(Vec<String>, Vec<Vec<Json_>>, bool), AppError> {
         let (c, sc) = setup(100).await;
         run_scoped(c, sc, sql).await

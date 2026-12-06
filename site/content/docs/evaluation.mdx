@@ -23,6 +23,9 @@ The request and response schemas, with a try-it console, are in the [API referen
 | `namespace` | no | Defaults to `default`. |
 | `subject_id` | depends | The id to bucket. See the [strategy table](/docs/strategies/#order-of-checks). |
 | `attempt` | depends | 1-based attempt counter, required by [rotation](/docs/strategies/rotation/). |
+| `country` | no | ISO 3166-1 alpha-2 code, e.g. `US`. Case-insensitive. Used by [targeting rules](/docs/targeting/). |
+| `region` | no | Opaque sub-country or provider region identifier, e.g. `US-CA` or `asia-south1`. Case-insensitive. |
+| `plan` | no | The subject's plan name, e.g. `pro`. Exact match. |
 | `event_id` | no | Opaque correlation id, echoed back and logged. |
 
 The caller needs read access to the namespace and the environment. Any role, including a read-only key, may evaluate.
@@ -38,11 +41,12 @@ The caller needs read access to the namespace and the environment. Any role, inc
   "variant": "B",
   "value": "green",
   "reason": "rotation",
+  "rule": null,
   "version": 3
 }
 ```
 
-`variant` is the variant key, `value` is its JSON value, and `version` is the [config version](/docs/flags/#versions-and-if_version) that produced the answer, useful to see which edit a user was served by. `event_id` is `null` when you did not send one.
+`variant` is the variant key, `value` is its JSON value, and `version` is the [config version](/docs/flags/#versions-and-if_version) that produced the answer, useful to see which edit a user was served by. `event_id` is `null` when you did not send one. `rule` is the 0-based index of the [targeting rule](/docs/targeting/) that matched, else `null`.
 
 ## Reasons
 
@@ -50,6 +54,8 @@ The caller needs read access to the namespace and the environment. Any role, inc
 |---|---|
 | `disabled` | The [kill switch](/docs/flags/#enabled-and-the-kill-switch) is on; `off_variant` was served. |
 | `override` | The `subject_id` is in the config's [overrides](/docs/flags/#overrides). |
+| `rule` | A [targeting rule](/docs/targeting/) matched and served its variant. |
+| `rule_percentage` | A targeting rule matched and split its subjects by percentage. |
 | `static` | [Static strategy](/docs/strategies/static/). |
 | `percentage` | [Percentage strategy](/docs/strategies/percentage/). |
 | `phased` | [Phased strategy](/docs/strategies/phased/), a step is active. |
@@ -67,6 +73,8 @@ The caller needs read access to the namespace and the environment. Any role, inc
 | 400 | `'subject_id' is required by this flag's strategy` | The strategy needs an id and none was sent. |
 | 400 | `'attempt' is required by this flag's strategy` | Rotation without `attempt`. |
 | 400 | `attempt starts at 1` | `attempt` was `0`. |
+| 400 | `country 'USA' is not an ISO 3166-1 alpha-2 code (e.g. US)` | `country` is not two letters. |
+| 400 | `invalid region 'asia/south1': use 1-64 letters, digits, '-', '_' or '.'` | `region` contains unsupported characters or is too long. |
 | 401 | `missing or invalid API key` | No token, or an unknown, revoked or expired one. |
 | 403 | `you do not have permission for this action` | The key or user cannot read that namespace or environment. |
 | 403 | `password change required before using the API` | A user session whose password change is pending. |

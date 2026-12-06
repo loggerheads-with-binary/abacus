@@ -36,7 +36,7 @@ const EXAMPLES: { label: string; sql: string }[] = [
   { label: "Look up an event", sql: "SELECT *\nFROM access_log\nWHERE event_id = 'your-event-id'" },
 ];
 
-type Sort = "ts" | "event_id" | "subject_id" | "variant" | "reason" | "version" | "actor" | "env" | "client_name" | "ip";
+type Sort = "ts" | "event_id" | "subject_id" | "variant" | "reason" | "version" | "actor" | "env" | "client_name" | "ip" | "country" | "region" | "plan";
 
 function Th({ col, label, sort, order, onSort }: { col: Sort; label: string; sort: Sort; order: "asc" | "desc"; onSort: (c: Sort) => void }) {
   const active = sort === col;
@@ -103,7 +103,7 @@ function Browse({ flag, env, range }: { flag: Flag; env: string | null; range: s
       {q.isError && <Alert color="red">{q.error.message}</Alert>}
       <Card p={0} style={{ opacity: q.isPlaceholderData ? 0.6 : 1, transition: "opacity .15s" }}>
         <ScrollArea>
-          <Table highlightOnHover verticalSpacing="xs" horizontalSpacing="md" miw={1100}>
+          <Table highlightOnHover verticalSpacing="xs" horizontalSpacing="md" miw={1300}>
             <Table.Thead>
               <Table.Tr>
                 <Th col="ts" label="Time" sort={sort} order={order} onSort={onSort} />
@@ -113,6 +113,9 @@ function Browse({ flag, env, range }: { flag: Flag; env: string | null; range: s
                 <Th col="variant" label="Variant" sort={sort} order={order} onSort={onSort} />
                 <Table.Th>Value</Table.Th>
                 <Th col="reason" label="Reason" sort={sort} order={order} onSort={onSort} />
+                <Th col="country" label="Country" sort={sort} order={order} onSort={onSort} />
+                <Th col="region" label="Region" sort={sort} order={order} onSort={onSort} />
+                <Th col="plan" label="Plan" sort={sort} order={order} onSort={onSort} />
                 <Th col="version" label="Ver" sort={sort} order={order} onSort={onSort} />
                 <Th col="actor" label="Caller" sort={sort} order={order} onSort={onSort} />
                 <Th col="client_name" label="Client" sort={sort} order={order} onSort={onSort} />
@@ -144,6 +147,9 @@ function Browse({ flag, env, range }: { flag: Flag; env: string | null; range: s
                   <Table.Td>
                     <Text size="xs">{r.reason}</Text>
                   </Table.Td>
+                  <Table.Td>{r.country ?? <Text span c="dimmed">–</Text>}</Table.Td>
+                  <Table.Td>{r.region ?? <Text span c="dimmed">–</Text>}</Table.Td>
+                  <Table.Td>{r.plan ?? <Text span c="dimmed">–</Text>}</Table.Td>
                   <Table.Td>{r.version}</Table.Td>
                   <Table.Td>
                     <Text size="xs">{r.key_name ?? r.actor}</Text>
@@ -238,7 +244,7 @@ function Sql({ flag, env, range }: { flag: Flag; env: string | null; range: stri
       <Collapse in={schema}>
         <Card padding="sm">
           <Text size="xs" ff="monospace" style={{ whiteSpace: "pre-wrap" }}>
-            {"id INTEGER · ts TEXT (UTC, 2026-12-03T09:30:00.123Z) · namespace · flag · env · event_id · subject_id (hashed by default)\nattempt INTEGER · variant · value (JSON text) · reason · version INTEGER · actor"}
+            {"id INTEGER · ts TEXT (UTC, 2026-12-03T09:30:00.123Z) · namespace · flag · env · event_id · subject_id (hashed by default)\nattempt INTEGER · variant · value (JSON text) · reason · version INTEGER · actor\noutcome · key_name · client_name · ip · tags (JSON array) · country · region · plan"}
           </Text>
         </Card>
       </Collapse>
