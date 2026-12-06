@@ -12,7 +12,7 @@ use crate::{
 };
 use axum::{
     Json, Router,
-    extract::{DefaultBodyLimit, Path, State},
+    extract::{ConnectInfo, DefaultBodyLimit, Path, State},
     http::HeaderMap,
     routing::{get, post},
 };
@@ -24,6 +24,7 @@ use serde_json::{Map, Value as J, json};
 pub fn routes() -> Router<AppState> {
     Router::new()
         .route("/v1/system/test-email", post(test_email))
+        .route("/v1/system/network", get(network))
         .route("/v1/system/export/:kind", get(export))
         .route(
             "/v1/system/import/:kind",
@@ -32,6 +33,25 @@ pub fn routes() -> Router<AppState> {
         .route("/v1/system/access-log/truncate", post(truncate))
 }
 
+/// What the server sees of this very request, for working out `ABACUS_TRUSTED_PROXY_HOPS` (the dashboard compares it
+/// with the browser's public address). Admin only: it reveals proxy addresses.
+async fn network(
+    State(s): State<AppState>,
+    ConnectInfo(peer): ConnectInfo<std::net::SocketAddr>,
+    h: HeaderMap,
+) -> Result<impl axum::response::IntoResponse, AppError> {
+    authenticate(&s, &h).await?.require_admin()?;
+    // a cached answer would describe somebody else's request
+    Ok((
+        [(axum::http::header::CACHE_CONTROL, "no-store")],
+        Json(json!({
+            "peer": peer.ip().to_string(),
+            "forwarded_for": crate::accesslog::forwarded_for(&h),
+            "trusted_hops": crate::accesslog::trusted_hops(),
+            "client_ip": crate::accesslog::client_ip(&h, peer),
+        })),
+    ))
+}
 /// (kind, tables). Credentials material (users, api_keys) is limited to the super admin.
 const KINDS: &[(&str, &[&str])] = &[
     ("users", &["users"]),

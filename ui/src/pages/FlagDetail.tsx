@@ -137,7 +137,7 @@ export default function FlagDetail() {
       </Group>
 
       {envList.length === 0 ? (
-        <Alert color="blue">No environments are visible to you yet. An admin creates them under Settings.</Alert>
+        <Alert color="blue">No environments are visible to you yet. An admin creates them under System.</Alert>
       ) : (
         <Tabs defaultValue={envList[0]} keepMounted={false}>
           <Tabs.List>

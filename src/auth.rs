@@ -9,6 +9,7 @@ use rand::RngCore;
 use serde::Serialize;
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
+use std::net::IpAddr;
 
 pub fn sha_hex(s: &str) -> String {
     hex::encode(Sha256::digest(s.as_bytes()))
@@ -219,6 +220,15 @@ pub async fn find_user(
 pub struct Principal {
     /// For audit: `user:alice` or `key:ci`.
     pub actor: String,
+    /// `session` for a logged-in user, otherwise the key kind: user, service, client, generator or access.
+    pub kind: &'static str,
+    /// api_keys.id; None for sessions.
+    pub key_id: Option<String>,
+    /// Used by /v1/evaluate when the request names no namespace / environment.
+    pub default_ns: Option<String>,
+    pub default_env: Option<String>,
+    /// Client keys only: the flag tags this key may look up.
+    pub tags: Option<Vec<String>>,
     /// Set for sessions only. API keys cannot manage users, keys or approvals.
     pub user: Option<UserRow>,
     /// The human accountable for this principal: the user, or the user who minted the key.
@@ -307,6 +317,11 @@ pub async fn authenticate_any(s: &AppState, h: &HeaderMap) -> Result<Principal, 
             .ok_or(AppError::Unauthorized)?;
         return Ok(Principal {
             actor: format!("user:{}", u.username),
+            kind: "session",
+            key_id: None,
+            default_ns: None,
+            default_env: None,
+            tags: None,
             owner_id: Some(u.id.clone()),
             perms: u.perms.clone(),
             admin: u.is_admin(),
@@ -314,19 +329,57 @@ pub async fn authenticate_any(s: &AppState, h: &HeaderMap) -> Result<Principal, 
         });
     }
 
+    let now = now_ms();
     let mut rows = c
         .query(
-            "SELECT name, role, namespaces, environments, approval_envs, created_by, edit_namespaces, edit_environments FROM api_keys WHERE key_hash = ?1 AND revoked = 0",
-            params![hash],
+            "SELECT k.name, k.role, k.namespaces, k.environments, k.approval_envs, k.created_by, k.edit_namespaces, k.edit_environments,
+                    k.kind, k.default_namespace, k.default_environment, k.tags, k.allowed_ips, k.id
+             FROM api_keys k LEFT JOIN api_keys g ON g.id = k.parent_id
+             WHERE k.key_hash = ?1 AND k.revoked = 0 AND (k.expires_at IS NULL OR k.expires_at > ?2)
+               AND (k.parent_id IS NULL OR (g.revoked = 0 AND (g.expires_at IS NULL OR g.expires_at > ?2)))",
+            params![hash, now],
         )
         .await?;
     let r = rows.next().await?.ok_or(AppError::Unauthorized)?;
+    let allowed_ips: Vec<String> = serde_json::from_str(&db::s(&r, 12)?)?;
+    // fail closed: a restricted key with no known caller address is refused
+    let ip = h.get(IP_HEADER).and_then(|v| v.to_str().ok());
+    if !allowed_ips.is_empty() && !ip.is_some_and(|ip| ip_allowed(&allowed_ips, ip)) {
+        return Err(AppError::Denied(
+            "this API key cannot be used from your IP address".into(),
+        ));
+    }
     let role = db::s(&r, 1)?;
-    Ok(Principal {
-        actor: format!("key:{}", db::s(&r, 0)?),
-        user: None,
-        owner_id: db::opt(&r, 5),
-        perms: Perms {
+    let kind = match db::s(&r, 8)?.as_str() {
+        "user" => "user",
+        "client" => "client",
+        "generator" => "generator",
+        "access" => "access",
+        _ => "service",
+    };
+    let (owner_id, key_id) = (db::opt(&r, 5), db::s(&r, 13)?);
+    let (default_ns, default_env) = (db::opt(&r, 9), db::opt(&r, 10));
+    let actor = format!("key:{}", db::s(&r, 0)?);
+    let tags = if kind == "client" {
+        Some(serde_json::from_str(&db::s(&r, 11)?)?)
+    } else {
+        None
+    };
+    // a user key is its owner, live: later changes to the user's access apply to the key too
+    let (perms, admin) = if kind == "user" {
+        let owner = owner_id.as_deref().ok_or(AppError::Unauthorized)?;
+        let u = find_user(&c, "id", owner)
+            .await?
+            .ok_or(AppError::Unauthorized)?;
+        let perms = Perms {
+            add_users: false,
+            delete_users: false,
+            approve: false,
+            ..u.perms.clone()
+        };
+        (perms, u.is_admin())
+    } else {
+        let perms = Perms {
             namespaces: serde_json::from_str(&db::s(&r, 2)?)?,
             environments: serde_json::from_str(&db::s(&r, 3)?)?,
             edit_namespaces: serde_json::from_str(&db::s(&r, 6)?)?,
@@ -336,13 +389,80 @@ pub async fn authenticate_any(s: &AppState, h: &HeaderMap) -> Result<Principal, 
             add_users: false,
             delete_users: false,
             approve: false,
-        },
-        admin: role == "admin",
+        };
+        (perms, role == "admin")
+    };
+    Ok(Principal {
+        actor,
+        kind,
+        key_id: Some(key_id),
+        default_ns,
+        default_env,
+        tags,
+        user: None,
+        owner_id,
+        perms,
+        admin,
     })
 }
-
+/// Header stamped by `api::stamp_ip` (inbound copies are stripped) with the caller's address.
+pub const IP_HEADER: &str = "x-abacus-client-ip";
+/// An address or `addr/len`.
+pub fn parse_net(s: &str) -> Option<(IpAddr, u8)> {
+    let (a, len) = match s.trim().split_once('/') {
+        Some((a, l)) => (a, Some(l.parse::<u8>().ok()?)),
+        None => (s.trim(), None),
+    };
+    let ip: IpAddr = a.parse().ok()?;
+    let max = if ip.is_ipv4() { 32 } else { 128 };
+    let len = len.unwrap_or(max);
+    (len <= max).then_some((ip, len))
+}
+fn bits(i: IpAddr) -> (u128, u32) {
+    match i.to_canonical() {
+        IpAddr::V4(a) => (u32::from(a) as u128, 32),
+        IpAddr::V6(a) => (u128::from(a), 128),
+    }
+}
+/// True when `ip` is inside any entry of `list` (empty list = anyone).
+pub fn ip_allowed(list: &[String], ip: &str) -> bool {
+    if list.is_empty() {
+        return true;
+    }
+    let Ok(ip) = ip.parse::<IpAddr>() else {
+        return false;
+    };
+    let (x, xb) = bits(ip);
+    list.iter().filter_map(|n| parse_net(n)).any(|(n, len)| {
+        let (n, nb) = bits(n);
+        let len = len as u32;
+        nb == xb && (len == 0 || (n ^ x) >> (nb - len) == 0)
+    })
+}
+/// Everything except client keys (evaluate only) and generator keys (mint only).
 pub async fn authenticate(s: &AppState, h: &HeaderMap) -> Result<Principal, AppError> {
+    authenticate_as(s, h, &["session", "user", "service", "access"]).await
+}
+/// For /v1/evaluate: like `authenticate`, plus client keys.
+pub async fn authenticate_eval(s: &AppState, h: &HeaderMap) -> Result<Principal, AppError> {
+    authenticate_as(s, h, &["session", "user", "service", "access", "client"]).await
+}
+/// For /v1/access-tokens: generator keys only.
+pub async fn authenticate_mint(s: &AppState, h: &HeaderMap) -> Result<Principal, AppError> {
+    authenticate_as(s, h, &["generator"]).await
+}
+async fn authenticate_as(
+    s: &AppState,
+    h: &HeaderMap,
+    allowed: &[&str],
+) -> Result<Principal, AppError> {
     let p = authenticate_any(s, h).await?;
+    if !allowed.contains(&p.kind) {
+        return Err(AppError::Denied(format!(
+            "{} API keys cannot call this endpoint",
+            p.kind
+        )));
+    }
     if p.user.as_ref().is_some_and(|u| u.must_change_password) {
         return Err(AppError::PasswordChange);
     }
@@ -402,6 +522,11 @@ mod tests {
     fn edit_scope_narrows_write_only() {
         let p = |perms| Principal {
             actor: "t".into(),
+            kind: "service",
+            key_id: None,
+            default_ns: None,
+            default_env: None,
+            tags: None,
             user: None,
             owner_id: None,
             perms,
@@ -435,6 +560,29 @@ mod tests {
         assert!(child.is_subset_of(&Perms::full()));
     }
 
+    #[test]
+    fn ip_allow_list() {
+        let l = |x: &[&str]| x.iter().map(|s| s.to_string()).collect::<Vec<_>>();
+        assert!(ip_allowed(&[], "1.2.3.4"), "empty list = anyone");
+        let a = l(&["10.0.0.0/8", "192.168.1.7", "2001:db8::/32"]);
+        for ok in [
+            "10.9.8.7",
+            "192.168.1.7",
+            "2001:db8:1::5",
+            "::ffff:10.1.1.1",
+        ] {
+            assert!(ip_allowed(&a, ok), "{ok}");
+        }
+        for no in ["11.0.0.1", "192.168.1.8", "2001:db9::1", "garbage", ""] {
+            assert!(!ip_allowed(&a, no), "{no}");
+        }
+        assert!(ip_allowed(&l(&["0.0.0.0/0"]), "8.8.8.8"));
+        assert!(
+            !ip_allowed(&l(&["0.0.0.0/0"]), "::1"),
+            "families do not mix"
+        );
+        assert!(parse_net("10.0.0.0/33").is_none() && parse_net("x").is_none());
+    }
     #[test]
     fn gravatar_hash_and_email_rules() {
         // the example address from Gravatar's own docs: case and surrounding spaces must not change the hash

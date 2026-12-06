@@ -21,7 +21,7 @@ export const setUnauthorizedHandler = (f: () => void) => {
   onUnauthorized = f;
 };
 
-export async function api<T = unknown>(method: string, path: string, body?: unknown): Promise<T> {
+export async function api<T = unknown>(method: string, path: string, body?: unknown, cache?: RequestCache): Promise<T> {
   const token = tokenStore.get();
   let res: Response;
   try {
@@ -32,6 +32,7 @@ export async function api<T = unknown>(method: string, path: string, body?: unkn
         ...(token ? { authorization: `Bearer ${token}` } : {}),
       },
       body: body !== undefined ? JSON.stringify(body) : undefined,
+      cache,
     });
   } catch {
     throw new ApiError(0, `Cannot reach the API at ${config.apiUrl}`);
@@ -50,7 +51,7 @@ export async function api<T = unknown>(method: string, path: string, body?: unkn
   return data as T;
 }
 
-export const get = <T,>(path: string) => api<T>("GET", path);
+export const get = <T,>(path: string, cache?: RequestCache) => api<T>("GET", path, undefined, cache);
 export const post = <T,>(path: string, body?: unknown) => api<T>("POST", path, body ?? {});
 export const put = <T,>(path: string, body: unknown) => api<T>("PUT", path, body);
 export const patch = <T,>(path: string, body: unknown) => api<T>("PATCH", path, body);

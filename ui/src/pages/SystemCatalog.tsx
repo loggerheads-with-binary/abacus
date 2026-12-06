@@ -1,17 +1,17 @@
-import { ActionIcon, Badge, Button, Card, ColorInput, Group, NumberInput, SimpleGrid, Stack, Switch, TagsInput, Text, TextInput, Title, Tooltip } from "@mantine/core";
+import { ActionIcon, Badge, Button, Card, ColorInput, Group, NumberInput, Stack, Switch, TagsInput, Text, TextInput, Title, Tooltip } from "@mantine/core";
 import { IconArrowDown, IconArrowRight, IconArrowUp, IconShieldCheck } from "@tabler/icons-react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Fragment, useState } from "react";
 import { get, post, put } from "../api";
 import { useAuth } from "../auth";
-import { PageHeader, TagBadge, autoEnvColor, cssColor } from "../components/ui";
+import { TagBadge, autoEnvColor, cssColor } from "../components/ui";
 import { useEnvDetails, useNamespaces, useTags } from "../hooks";
 import type { EnvInfo, Tag, User } from "../types";
 import { notifyError, notifyOk } from "../util";
 
 const swatches = ["#12b886", "#228be6", "#7950f2", "#f08c00", "#e64980", "#15aabf", "#82c91e", "#e03131", "#868e96"];
 
-function Namespaces() {
+export function Namespaces() {
   const { isAdmin } = useAuth();
   const qc = useQueryClient();
   const ns = useNamespaces();
@@ -189,7 +189,7 @@ function AddEnv() {
   );
 }
 
-function Pipeline() {
+export function Pipeline() {
   const { isAdmin } = useAuth();
   const qc = useQueryClient();
   const q = useEnvDetails();
@@ -248,7 +248,7 @@ function TagRow({ tag, canEdit }: { tag: Tag; canEdit: boolean }) {
     </Group>
   );
 }
-function Tags() {
+export function Tags() {
   const tags = useTags().data ?? [];
   return (
     <Stack gap="xs">
@@ -261,22 +261,6 @@ function Tags() {
       {tags.map((t) => (
         <TagRow key={`${t.name}-${t.color}`} tag={t} canEdit={t.can_edit} />
       ))}
-    </Stack>
-  );
-}
-export default function Settings() {
-  const { isAdmin } = useAuth();
-  return (
-    <Stack gap="xl">
-      <PageHeader
-        title="Namespaces & environments"
-        description={`Namespaces group flags by team or product; environments are the ordered stages configs are promoted through. ${isAdmin ? "" : "Only admins can change these."}`}
-      />
-      <Pipeline />
-      <SimpleGrid cols={{ base: 1, md: 2 }}>
-        <Namespaces />
-        <Tags />
-      </SimpleGrid>
     </Stack>
   );
 }

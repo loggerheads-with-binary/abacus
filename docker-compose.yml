@@ -36,10 +36,11 @@ services:
     image: ghcr.io/loggerheads-with-binary/abacus-ui:${ABACUS_VERSION:-latest}
     environment:
       ABACUS_PUBLIC_API_URL: ${ABACUS_PUBLIC_API_URL:-http://localhost:8080}
-      ABACUS_PUBLIC_DOCS_URL: ${ABACUS_PUBLIC_DOCS_URL:-http://localhost:4321}
+      ABACUS_PUBLIC_DOCS_URL: ${ABACUS_PUBLIC_DOCS_URL:-https://loggerheads-with-binary.github.io/abacus/${ABACUS_VERSION:-latest}}
     ports: ["127.0.0.1:${UI_PORT:-5173}:8080"]
     restart: unless-stopped
   docs:
+    profiles: [docs]   # optional: docs are published at the default ABACUS_PUBLIC_DOCS_URL; start with --profile docs to self-host
     image: ghcr.io/loggerheads-with-binary/abacus-docs:${ABACUS_VERSION:-latest}
     environment:
       ABACUS_PUBLIC_API_URL: ${ABACUS_PUBLIC_API_URL:-http://localhost:8080}

@@ -16,6 +16,7 @@ ABACUS_DATABASE_URL=abacus.db cargo run
 | `ABACUS_DATABASE_URL` | `abacus.db` | local file path, or `libsql://` / `https://` for Turso / sqld |
 | `ABACUS_DATABASE_TOKEN` | – | auth token for remote libSQL |
 | `ABACUS_BIND` | `0.0.0.0:8080` | |
+| `ABACUS_CORS_HEADERS` | `Authorization,Content-Type,X-API-Key,X-Client-Name` | request headers browsers may send (CORS) |
 | `ABACUS_RP_ORIGIN` | `http://localhost:5173` | exact origin of the web UI. Passkeys are bound to it; CORS allows only it |
 | `ABACUS_RP_ID` | host of the origin | WebAuthn relying-party id (a domain suffix of the origin's host) |
 | `ABACUS_SESSION_HOURS` | `12` | login session lifetime |
@@ -35,38 +36,35 @@ ABACUS_DATABASE_URL=abacus.db cargo run
 > Set `CARGO_TARGET_DIR` to a folder on the internal disk.
 
 ## Self-hosting with Docker Compose
-Needs Docker with the Compose plugin. The images are published at `ghcr.io/loggerheads-with-binary/abacus-{api,migrate,ui,docs}`, so nothing is built on your machine.
+Needs Docker with the Compose plugin. The images are published at `ghcr.io/loggerheads-with-binary/abacus-{api,migrate,ui,docs}`, so nothing is built on your machine. The documentation is published on GitHub Pages ([loggerheads-with-binary.github.io/abacus](https://loggerheads-with-binary.github.io/abacus/), one folder per version) with every release, so you do not need to host it.
 ```bash
 mkdir abacus && cd abacus
 curl -fsSLO https://raw.githubusercontent.com/loggerheads-with-binary/abacus/main/docker-compose.yml
 curl -fsSL  https://raw.githubusercontent.com/loggerheads-with-binary/abacus/main/.env.example -o .env
 docker compose up -d
 ```
-This starts the dashboard (`:5173`), API (`:8080`) and docs (`:4321`), all bound to `127.0.0.1` so nothing is reachable from the internet yet. The database lives in the `abacus-data` Docker volume. Back that volume up.
+This starts the dashboard (`:5173`) and API (`:8080`), both bound to `127.0.0.1` so nothing is reachable from the internet yet. The database lives in the `abacus-data` Docker volume. Back that volume up.
 
 **Do this before you make it public.** A fresh install has the super admin `admin` / `admin`, and anyone who can reach the login page can use it. Change the password first, over SSH, while the site is still private:
 1. Leave `.env` at its defaults (`localhost`) and run `docker compose up -d`.
 2. From your own computer, open a tunnel: `ssh -L 5173:127.0.0.1:5173 -L 8080:127.0.0.1:8080 you@your-server`
 3. Browse to `http://localhost:5173`, sign in as `admin` / `admin`, and set a new password when asked. Create your real users here too.
-4. Only now edit `.env` (the `[CHANGE]` values: `ABACUS_RP_ORIGIN`, `ABACUS_RP_ID`, `ABACUS_CORS_ORIGINS`, `ABACUS_PUBLIC_API_URL`, `ABACUS_PUBLIC_DOCS_URL`), run `docker compose up -d` again, and set up the reverse proxy below.
+4. Only now edit `.env` (the `[CHANGE]` values: `ABACUS_RP_ORIGIN`, `ABACUS_RP_ID`, `ABACUS_CORS_ORIGINS`, `ABACUS_PUBLIC_API_URL`), run `docker compose up -d` again, and set up the reverse proxy below.
 
 Passkeys only work on `https://` origins (or `localhost`), and are tied to the exact dashboard origin, so register them after step 4. A passkey registered on `localhost` will not work on your public host name.
 
 ### Behind a reverse proxy (HTTPS)
-abacus does not terminate TLS. Run it behind Caddy, Traefik or nginx, with one host name each for the dashboard, the API and the docs (the docs can stay private if you like). With the example names below, `.env` is:
+abacus does not terminate TLS. Run it behind Caddy, Traefik or nginx, with one host name each for the dashboard and the API. With the example names below, `.env` is:
 ```
 ABACUS_RP_ORIGIN=https://flags.example.com
 ABACUS_RP_ID=flags.example.com
-ABACUS_CORS_ORIGINS=https://docs.example.com
 ABACUS_PUBLIC_API_URL=https://flags-api.example.com
-ABACUS_PUBLIC_DOCS_URL=https://docs.example.com
-ABACUS_TRUSTED_PROXY_HOPS=1      # one proxy in front: the access log records the real client address
+ABACUS_TRUSTED_PROXY_HOPS=1      # one proxy in front. Unsure of the number? System > Maintenance > Proxy hops
 ```
 Caddy (`Caddyfile`; certificates are automatic):
 ```
 flags.example.com     { reverse_proxy 127.0.0.1:5173 }
 flags-api.example.com { reverse_proxy 127.0.0.1:8080 }
-docs.example.com      { reverse_proxy 127.0.0.1:4321 }
 ```
 nginx (one block per host; add the `listen 443 ssl` and certificate lines you normally use):
 ```
@@ -80,7 +78,7 @@ server {
   }
 }
 ```
-Traefik (file provider; the same pattern for the other two hosts):
+Traefik (file provider; the same pattern for the dashboard host):
 ```yaml
 http:
   routers:
@@ -89,6 +87,18 @@ http:
     abacus-api: { loadBalancer: { servers: [{ url: "http://127.0.0.1:8080" }] } }
 ```
 abacus has no rate limiting, so add one at the proxy for `POST /v1/auth/login`.
+
+### Documentation
+The dashboard links to the docs at `ABACUS_PUBLIC_DOCS_URL`. `.env.example` sets it to the copy published on GitHub Pages, so most installs need nothing here: the dashboard links to the docs for the version in `ABACUS_VERSION` (`.../abacus/1.2.3/`, `.../abacus/1.2/` or `.../abacus/latest/`). That copy shows example host names in its API samples, and its try-it console cannot reach your API.
+
+To host your own docs (samples and console pointing at your API), start the optional `docs` service and set the URL:
+```
+docker compose --profile docs up -d
+ABACUS_PUBLIC_DOCS_URL=https://docs.example.com     # proxy docs.example.com to 127.0.0.1:4321
+ABACUS_CORS_ORIGINS=https://docs.example.com        # lets the try-it console call the API
+```
+
+**Maintainers:** pushing a `v*` tag publishes the images and the docs (`pages` job in `.github/workflows/release.yml`), which commits the versioned folders to the `gh-pages` branch. After the first release, set Settings > Pages > Source to "Deploy from a branch", `gh-pages`, `/ (root)`. For a fork, change the URL in `.env.example` and `docker-compose.yml`.
 
 ### Upgrading, restarts and migrations
 ```bash
@@ -273,7 +283,7 @@ scripts/build.sh            # produces build/
 
 `build/` holds the `abacus` binary, `ui/`, `site/`, `.env`, `data/abacus.db` (schema applied), `init.sql`, `migrations/`, `scripts/migrate.sh` and `run.sh`. Copy it to the target, edit `.env`, run `./run.sh` (it also serves `ui/` and `site/` with miniserve if installed). Set `ABACUS_RP_ORIGIN` to the dashboard's public origin (CORS and passkeys depend on it) and `ABACUS_PUBLIC_API_URL` to the API's public URL. Use `TARGET=<triple>` to cross-compile. Existing databases are upgraded with `scripts/migrate.sh <db> .`; the app never migrates itself.
 
-Docker: `cp .env.example .env && docker compose up --build`. Services: `migrate` (one-shot), `api` (:8080), `ui` (miniserve, :5173), `docs` (:4321). First login is `admin` / `admin`, and you must change it.
+Docker: `cp .env.example .env && docker compose up --build`. Services: `migrate` (one-shot), `api` (:8080), `ui` (miniserve, :5173), and `docs` (:4321, only with `--profile docs`). First login is `admin` / `admin`, and you must change it.
 
 On a volume that refuses `chmod` (some external drives), `npm` and the `libsql-ffi` build fail in place; `build.sh` builds front-ends in a temp dir, and you can set `CARGO_TARGET_DIR` to a local disk.
 

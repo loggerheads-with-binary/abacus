@@ -7,7 +7,7 @@ import { Link, useNavigate } from "react-router-dom";
 import { post } from "../api";
 import { useAuth } from "../auth";
 import { PromoteModal } from "../components/PromoteModal";
-import { EmptyState, PageHeader, TagBadge } from "../components/ui";
+import { EmptyState, PageHeader, SchemaFile, TagBadge } from "../components/ui";
 import { variantColor } from "../components/Split";
 import { useFlags, useSchemas, useTags } from "../hooks";
 import { useNs } from "../ns";
@@ -43,6 +43,15 @@ function CreateFlagModal({ ns, opened, onClose }: { ns: string; opened: boolean;
       nav(`/flags/${ns}/${key}`);
     },
     onError: (e) => notifyError(e, "Could not create flag"),
+  });
+  // an uploaded schema is saved as a named schema (named after the file) and selected
+  const upload = useMutation({
+    mutationFn: ({ schema, name }: { schema: unknown; name: string }) => post<{ id: string }>("/v1/schemas", { name, description: "", schema }),
+    onSuccess: (r) => {
+      void qc.invalidateQueries({ queryKey: ["schemas"] });
+      setSchemaId(r.id);
+    },
+    onError: (e) => notifyError(e, "Could not save schema"),
   });
   const keyOk = /^[a-z0-9._-]{1,64}$/.test(key);
   return (
@@ -87,6 +96,7 @@ function CreateFlagModal({ ns, opened, onClose }: { ns: string; opened: boolean;
               value={schemaId}
               onChange={setSchemaId}
             />
+            <SchemaFile loading={upload.isPending} onLoad={(schema, name) => upload.mutate({ schema, name })} />
             {variants.map((v, i) => (
               <Group key={i} gap="xs" wrap="nowrap">
                 <TextInput w={150} placeholder="key" value={v.key} onChange={(e) => setVariants(variants.map((x, j) => (j === i ? { ...x, key: e.currentTarget.value } : x)))} />

@@ -1463,11 +1463,42 @@ paths:
   /v1/keys/{id}:
     parameters:
       - $ref: '#/components/parameters/Id'
+    patch:
+      tags: [API keys]
+      operationId: updateKey
+      summary: Change a key's expiry or allowed IPs
+      description: '**Access:** the user who created the key, or an admin. A user key can be given at most 3 months from now.'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                expires_at: { type: string, format: date-time }
+                allowed_ips: { type: array, items: { type: string } }
+      responses:
+        '200': { description: Updated. }
+        '400': { description: Invalid input. }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '404': { description: Unknown key, or not yours. }
     delete:
+      tags: [API keys]
+      operationId: deleteKey
+      summary: Delete an API key permanently
+      description: '**Access:** the user who created the key, or an admin. The key stops working and its row is removed, with any access keys it minted. Use revoke to keep the record.'
+      responses:
+        '200': { description: 'Deleted. Body `{"deleted": id}`.' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '404': { description: Unknown key, or not yours. }
+  /v1/keys/{id}/revoke:
+    parameters:
+      - $ref: '#/components/parameters/Id'
+    post:
       tags: [API keys]
       operationId: revokeKey
       summary: Revoke an API key
-      description: '**Access:** the user who created the key, or an admin. Revocation is immediate and permanent.'
+      description: '**Access:** the user who created the key, or an admin. Revocation is immediate and permanent. Access keys minted by a revoked generator stop working too.'
       responses:
         '200':
           description: Revoked.
@@ -1486,7 +1517,34 @@ paths:
             application/json:
               schema: { $ref: '#/components/schemas/Error' }
               example: { error: key not found }
-
+  /v1/access-tokens:
+    post:
+      tags: [API keys]
+      operationId: mintAccessKey
+      summary: Mint a short-lived access key
+      description: |
+        **Access:** a generator key only. Returns an access key (`aba_…`) with the generator's scope, defaults and IP
+        restrictions. It expires on its own, never later than the generator. Revoking or deleting the generator ends its access keys.
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                ttl_seconds: { type: integer, minimum: 60, maximum: 3600, default: 3600 }
+      responses:
+        '200':
+          description: The token (shown once) and when it expires.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  token: { type: string }
+                  expires_at: { type: string, format: date-time }
+                  expires_in: { type: integer }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { description: Not a generator key, or called from an address the key does not allow. }
   # ------------------------------------------------------------------ passkeys
   /v1/me/passkeys:
     get:
@@ -2445,11 +2503,25 @@ components:
     # ---- keys
     ApiKeyCreate:
       type: object
-      required: [name, namespaces]
+      required: [name]
       properties:
         name: { type: string, minLength: 1, maxLength: 64 }
-        write: { type: boolean, default: false, description: 'False = read-only (evaluate and view).' }
-        namespaces: { type: array, minItems: 1, items: { type: string } }
+        kind:
+          type: string
+          enum: [user, service, client, generator]
+          default: service
+          description: |
+            `user` acts as its creator, live (never manages users, keys or approvals); `expires_at` is required, at most 3 months out.
+            `service` is for backend services. `client` is for browsers and apps: it needs `default_namespace` and `default_environment`,
+            evaluates one flag at a time and only flags carrying one of `tags`; every other endpoint refuses it.
+            `generator` can only call `POST /v1/access-tokens`, which returns short-lived access keys with its scope.
+        write: { type: boolean, default: false, description: 'False = read-only (evaluate and view). Service and generator keys.' }
+        namespaces: { type: array, items: { type: string }, description: Required for service and generator keys. }
+        expires_at: { type: [string, 'null'], format: date-time, description: Required for user keys (at most 3 months). Optional otherwise; the dashboard suggests 6 months or less for service keys. }
+        default_namespace: { type: [string, 'null'], description: Used by /v1/evaluate when the call names no namespace. Defaults to the only namespace in scope, if there is one. }
+        default_environment: { type: [string, 'null'], description: Used by /v1/evaluate when the call names no environment. Defaults to the only environment in scope, if there is one. }
+        tags: { type: [array, 'null'], items: { type: string }, description: 'Client keys: readable flag tags. Default `["frontend"]`.' }
+        allowed_ips: { type: array, items: { type: string }, description: 'Addresses or CIDRs the key works from, e.g. `10.0.0.0/8`. Empty = anywhere. At most 50.' }
         environments:
           type: [array, 'null']
           items: { type: string }

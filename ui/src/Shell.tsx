@@ -1,6 +1,6 @@
 import { ActionIcon, AppShell, Badge, Burger, Group, Menu, NavLink, Select, Text, UnstyledButton, useComputedColorScheme, useMantineColorScheme } from "@mantine/core";
 import { useDisclosure, useHotkeys } from "@mantine/hooks";
-import { IconApi, IconBook, IconChartBar, IconChecklist, IconExternalLink, IconFlag, IconHistory, IconKey, IconLayoutDashboard, IconLogout, IconMoon, IconSearch, IconSettings, IconSun, IconTool, IconUser, IconUsers } from "@tabler/icons-react";
+import { IconApi, IconBook, IconChartBar, IconChecklist, IconExternalLink, IconFlag, IconHistory, IconKey, IconLayoutDashboard, IconLogout, IconMoon, IconSearch, IconSun, IconTool, IconUser, IconUsers } from "@tabler/icons-react";
 import type { Icon } from "@tabler/icons-react";
 import { useMemo } from "react";
 import { NavLink as RouterLink, Outlet, useLocation, useNavigate } from "react-router-dom";
@@ -46,7 +46,6 @@ export default function Shell() {
       items: [
         { to: "/analytics", label: "Analytics", icon: IconChartBar },
         { to: "/audit", label: "Audit log", icon: IconHistory },
-        { to: "/settings", label: "Namespaces & envs", icon: IconSettings },
         ...(isAdmin ? [{ to: "/system", label: "System", icon: IconTool }] : []),
       ],
     },

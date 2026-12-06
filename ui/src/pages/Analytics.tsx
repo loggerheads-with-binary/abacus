@@ -1,5 +1,5 @@
 import { Alert, Badge, Card, Code, Group, Select, SimpleGrid, Stack, Switch, Table, Tabs, Text } from "@mantine/core";
-import { IconChartBar, IconFlagOff } from "@tabler/icons-react";
+import { IconChartBar, IconFlagOff, IconKey } from "@tabler/icons-react";
 import { useQuery } from "@tanstack/react-query";
 import { useState } from "react";
 import { get } from "../api";
@@ -7,7 +7,7 @@ import { EmptyState, PageHeader, ago } from "../components/ui";
 import { variantColor } from "../components/Split";
 import { useEnvironments, useFlags } from "../hooks";
 import { useNs } from "../ns";
-import type { Stats, UnknownFlagRow } from "../types";
+import type { ApiKey, KeyUsageRow, Stats, UnknownFlagRow } from "../types";
 import { fmtTime } from "../util";
 
 const RANGES: Record<string, { label: string; ms: number; bucket: "hour" | "day" }> = {
@@ -92,6 +92,15 @@ export default function Analytics() {
     queryFn: () => get<UnknownFlagRow[]>(`/v1/access-log/unknown-flags?${qs({ namespace: ns, env, since })}`),
     refetchInterval: 30_000,
   });
+  const usage = useQuery({
+    queryKey: ["key-usage", ns, env, flag, range, noTest],
+    queryFn: () => get<KeyUsageRow[]>(`/v1/analytics/keys?${qs({ namespace: ns, env, flag, since, exclude_test: noTest })}`),
+    refetchInterval: 30_000,
+  });
+  const keys = useQuery({ queryKey: ["keys"], queryFn: () => get<ApiKey[]>("/v1/keys") });
+  const keyByName = new Map((keys.data ?? []).map((k) => [k.name, k]));
+  const usedNames = new Set((usage.data ?? []).map((u) => u.key_name));
+  const idle = (keys.data ?? []).filter((k) => !k.revoked && !k.expired && !usedNames.has(k.name));
   const s = stats.data;
   return (
     <Stack>
@@ -109,6 +118,7 @@ export default function Analytics() {
           <Tabs.Tab value="unknown" leftSection={<IconFlagOff size={14} />} rightSection={unknown.data?.length ? <Badge size="xs" color="red">{unknown.data.length}</Badge> : undefined}>
             Unknown flags
           </Tabs.Tab>
+          <Tabs.Tab value="keys" leftSection={<IconKey size={14} />}>API keys</Tabs.Tab>
         </Tabs.List>
         <Tabs.Panel value="overview">
           {stats.isError && <Alert color="red">{stats.error.message}</Alert>}
@@ -129,6 +139,48 @@ export default function Analytics() {
                 <Breakdown title="By key / client name" rows={s.by_client} />
               </SimpleGrid>
             </Stack>
+          )}
+        </Tabs.Panel>
+        <Tabs.Panel value="keys">
+          <Text size="sm" c="dimmed" mb="sm">
+            Evaluation calls per API key in <b>{ns}</b>. Keys minted by a generator count under the generator. Only evaluations are recorded.
+          </Text>
+          {usage.isError && <Alert color="red">{usage.error.message}</Alert>}
+          {usage.data?.length === 0 && <EmptyState icon={IconKey} title="No API key calls in this period" text="Nothing evaluated flags with an API key." />}
+          {!!usage.data?.length && (
+            <Card p={0} style={{ overflowX: "auto" }}>
+              <Table highlightOnHover verticalSpacing="xs" horizontalSpacing="md">
+                <Table.Thead>
+                  <Table.Tr>
+                    <Table.Th>API key</Table.Th>
+                    <Table.Th>Type</Table.Th>
+                    <Table.Th>Calls</Table.Th>
+                    <Table.Th>Failed</Table.Th>
+                    <Table.Th>IPs</Table.Th>
+                    <Table.Th>Clients</Table.Th>
+                    <Table.Th>Last used</Table.Th>
+                  </Table.Tr>
+                </Table.Thead>
+                <Table.Tbody>
+                  {usage.data.map((u) => (
+                    <Table.Tr key={u.key_name}>
+                      <Table.Td fw={600}>{u.key_name}</Table.Td>
+                      <Table.Td>{keyByName.get(u.key_name) ? <Badge variant="light" color="gray">{keyByName.get(u.key_name)!.kind}</Badge> : <Text span c="dimmed">deleted</Text>}</Table.Td>
+                      <Table.Td>{u.calls.toLocaleString()}</Table.Td>
+                      <Table.Td>{u.failed > 0 ? <Text span c="red">{u.failed.toLocaleString()}</Text> : 0}</Table.Td>
+                      <Table.Td title={u.ip_list ?? ""}>{u.ips}</Table.Td>
+                      <Table.Td>{u.clients}</Table.Td>
+                      <Table.Td><Text size="xs" title={fmtTime(u.last_seen)}>{ago(u.last_seen)}</Text></Table.Td>
+                    </Table.Tr>
+                  ))}
+                </Table.Tbody>
+              </Table>
+            </Card>
+          )}
+          {idle.length > 0 && (
+            <Text size="sm" mt="md">
+              <b>No calls in this period:</b> {idle.map((k) => k.name).join(", ")}
+            </Text>
           )}
         </Tabs.Panel>
         <Tabs.Panel value="unknown">

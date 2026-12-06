@@ -14,7 +14,6 @@ import Flags from "./pages/Flags";
 import Keys from "./pages/Keys";
 import Landing from "./pages/Landing";
 import Overview from "./pages/Overview";
-import Settings from "./pages/Settings";
 import System from "./pages/System";
 import Users from "./pages/Users";
 
@@ -59,7 +58,6 @@ export default function App() {
         <Route path="audit" element={<Audit />} />
         <Route path="keys" element={<Keys />} />
         <Route path="users" element={<Users />} />
-        <Route path="settings" element={<Settings />} />
         <Route path="system" element={<System />} />
         <Route path="account" element={<Account />} />
       </Route>

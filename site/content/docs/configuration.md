@@ -12,6 +12,8 @@ The abacus server is configured entirely through environment variables, read onc
 | `ABACUS_BIND` | `0.0.0.0:8080` | Address and port the HTTP server listens on. |
 | `ABACUS_RP_ORIGIN` | `http://localhost:5173` | The exact browser origin of the dashboard (scheme, host and port, no path). Used for [passkeys](/docs/authentication/#passkeys) and as the only origin CORS allows. |
 | `ABACUS_RP_ID` | host of `ABACUS_RP_ORIGIN` | The WebAuthn relying-party id. It must be the origin's host or a registrable suffix of it. |
+| `ABACUS_CORS_HEADERS` | `Authorization,Content-Type,X-API-Key,X-Client-Name` | Request headers browsers may send, comma-separated. |
+| `ABACUS_TRUSTED_PROXY_HOPS` | `0` | Reverse proxies you run in front of the API. Sets how the client address is read from `X-Forwarded-For` (access log, API-key IP restrictions). Too few entries in the header falls back to the connection address. **System > Maintenance > Proxy hops** works out the value. |
 | `ABACUS_CORS_ORIGINS` | empty | Extra browser origins, comma-separated, that may call the API, for example the documentation site so its [API reference](/docs/api-overview/) playground works. `ABACUS_RP_ORIGIN` is always allowed. |
 | `ABACUS_PUBLIC_API_URL` | unset | The API's public URL. When set, the served `openapi.yaml` names it as its server, so generated clients and "try it" consoles call the right host. |
 | `ABACUS_SESSION_HOURS` | `12` | Lifetime of a login [session](/docs/authentication/#sessions), as a whole number of hours. |
@@ -25,7 +27,7 @@ The server stops if `ABACUS_RP_ORIGIN` is not a URL, if the origin and `ABACUS_R
 
 ## CORS
 
-Browsers calling the API from the dashboard need cross-origin access. The server allows the origin in `ABACUS_RP_ORIGIN` plus any listed in `ABACUS_CORS_ORIGINS`, with the methods `GET`, `POST`, `PUT`, `PATCH`, `DELETE` and the headers `Authorization`, `Content-Type` and `X-API-Key`. Server-to-server callers (your services using [API keys](/docs/api-keys/)) are not affected by CORS.
+Browsers calling the API from the dashboard need cross-origin access. The server allows the origin in `ABACUS_RP_ORIGIN` plus any listed in `ABACUS_CORS_ORIGINS`, with the methods `GET`, `POST`, `PUT`, `PATCH`, `DELETE` and the headers in `ABACUS_CORS_HEADERS` (default `Authorization`, `Content-Type`, `X-API-Key` and `X-Client-Name`). Server-to-server callers (your services using [API keys](/docs/api-keys/)) are not affected by CORS.
 
 ## Passkey settings
 

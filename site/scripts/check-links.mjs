@@ -14,6 +14,7 @@ const html = [];
   }
 })(out);
 
+const base = process.env.NEXT_PUBLIC_BASE_PATH ?? ''; // links carry it; files in out/ do not
 const decode = (s) => s.replace(/&amp;/g, '&').replace(/&#x27;|&#39;/g, "'").replace(/&quot;/g, '"');
 const ids = new Map(); // file -> Set of ids
 const read = (file) => {
@@ -35,7 +36,8 @@ for (const file of html) {
     const href = decode(m[1]);
     if (!href || /^(https?:|mailto:|tel:|\/\/)/.test(href)) continue;
     const [pathAndQuery, hash] = href.split('#');
-    const pathname = (pathAndQuery.split('?')[0] || page);
+    let pathname = (pathAndQuery.split('?')[0] || page);
+    if (base && pathname.startsWith(base + '/')) pathname = pathname.slice(base.length);
     const target = fileFor(pathname.startsWith('/') ? pathname : join(page, pathname));
     if (!target) {
       errors.push(`${page}: broken link ${href}`);

@@ -41,6 +41,7 @@ pub fn routes() -> Router<AppState> {
         .route("/v1/access-log/query", post(query))
         .route("/v1/access-log/unknown-flags", get(unknown_flags))
         .route("/v1/analytics", get(stats))
+        .route("/v1/analytics/keys", get(key_usage))
 }
 
 // ---------- recording ----------
@@ -96,22 +97,32 @@ pub fn client_name(h: &HeaderMap) -> Option<String> {
     (!v.is_empty()).then(|| v.to_string())
 }
 
-/// The caller's address. With `ABACUS_TRUSTED_PROXY_HOPS=N` (N proxies we control sit in front) it is the Nth entry from the
-/// right of `X-Forwarded-For`, the one our own proxy appended; clients cannot forge that. Default 0: the socket peer.
-pub fn client_ip(h: &HeaderMap, peer: std::net::SocketAddr) -> String {
+/// `ABACUS_TRUSTED_PROXY_HOPS`: how many proxies we control sit in front of us. Default 0.
+pub fn trusted_hops() -> usize {
     static HOPS: OnceLock<usize> = OnceLock::new();
-    let hops = *HOPS.get_or_init(|| {
+    *HOPS.get_or_init(|| {
         std::env::var("ABACUS_TRUSTED_PROXY_HOPS")
             .ok()
             .and_then(|v| v.parse().ok())
             .unwrap_or(0)
-    });
+    })
+}
+/// Every `X-Forwarded-For` entry, left to right, across repeated header lines.
+pub fn forwarded_for(h: &HeaderMap) -> Vec<String> {
+    h.get_all("x-forwarded-for")
+        .iter()
+        .filter_map(|v| v.to_str().ok())
+        .flat_map(|v| v.split(','))
+        .map(|p| p.trim().to_string())
+        .collect()
+}
+/// The caller's address. With `ABACUS_TRUSTED_PROXY_HOPS=N` (N proxies we control sit in front) it is the Nth entry from the
+/// right of `X-Forwarded-For`, the one our own proxy appended; clients cannot forge that. Default 0: the socket peer.
+/// Fewer than N entries (or an unparsable one) falls back to the socket peer.
+pub fn client_ip(h: &HeaderMap, peer: std::net::SocketAddr) -> String {
+    let hops = trusted_hops();
     if hops > 0 {
-        let xff = h
-            .get("x-forwarded-for")
-            .and_then(|v| v.to_str().ok())
-            .unwrap_or("");
-        let parts: Vec<&str> = xff.split(',').map(str::trim).collect();
+        let parts = forwarded_for(h);
         if let Some(ip) = parts
             .len()
             .checked_sub(hops)
@@ -540,6 +551,44 @@ async fn stats(State(s): State<AppState>, h: HeaderMap, Query(q): Query<StatsQ>)
     })))
 }
 
+// ---------- API key usage ----------
+/// Per API key: calls, failures (unknown flag / wrong kind), distinct addresses and client names. Minted access keys
+/// count under their generator. Only evaluations are logged, so a key used for anything else shows no calls here.
+async fn key_usage(State(s): State<AppState>, h: HeaderMap, Query(q): Query<StatsQ>) -> R {
+    let p = authenticate(&s, &h).await?;
+    let mut sc = scope(
+        &p,
+        &Filters {
+            namespace: &q.namespace,
+            flag: q.flag.as_deref(),
+            env: q.env.as_deref(),
+            since: q.since.as_deref(),
+            until: q.until.as_deref(),
+        },
+    )?;
+    sc.sql.push_str(" AND key_name IS NOT NULL");
+    extra_filters(&mut sc, None, q.exclude_test);
+    let c = db::connect(&s.db).await?;
+    let mut rows = c
+        .query(
+            &format!(
+                "SELECT key_name, COUNT(*), SUM(outcome = 'ok'), SUM(outcome != 'ok'), COUNT(DISTINCT ip), COUNT(DISTINCT client_name), MIN(ts), MAX(ts), substr(group_concat(DISTINCT ip), 1, 200)
+                 FROM access_log WHERE {} GROUP BY key_name ORDER BY COUNT(*) DESC LIMIT 200",
+                sc.sql
+            ),
+            sc.args,
+        )
+        .await?;
+    let mut out = vec![];
+    while let Some(r) = rows.next().await? {
+        out.push(json!({
+            "key_name": db::s(&r, 0)?, "calls": r.get::<i64>(1)?, "ok": r.get::<i64>(2)?, "failed": r.get::<i64>(3)?,
+            "ips": r.get::<i64>(4)?, "clients": r.get::<i64>(5)?, "first_seen": db::s(&r, 6)?, "last_seen": db::s(&r, 7)?,
+            "ip_list": db::opt(&r, 8),
+        }));
+    }
+    Ok(Json(json!(out)))
+}
 // ---------- unknown flags ----------
 
 #[derive(Deserialize)]

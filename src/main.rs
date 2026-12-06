@@ -40,6 +40,21 @@ fn var(k: &str, default: &str) -> String {
     env::var(k).unwrap_or_else(|_| default.into())
 }
 
+/// ABACUS_CORS_HEADERS: request headers browsers may send, comma-separated.
+fn cors_headers() -> Vec<header::HeaderName> {
+    var(
+        "ABACUS_CORS_HEADERS",
+        "Authorization,Content-Type,X-API-Key,X-Client-Name",
+    )
+    .split(',')
+    .map(str::trim)
+    .filter(|h| !h.is_empty())
+    .map(|h| {
+        h.parse()
+            .unwrap_or_else(|_| panic!("ABACUS_CORS_HEADERS: '{h}' is not a header name"))
+    })
+    .collect()
+}
 /// ABACUS_ENABLE_REDIS=true turns the flag cache on. It uses ABACUS_REDIS_URL when set, otherwise the bundled
 /// Redis (ABACUS_BUNDLED_REDIS_URL: compose points it at the redis service; natively it is localhost).
 async fn redis_cache() -> cache::Cache {
@@ -157,11 +172,7 @@ async fn main() {
             Method::PATCH,
             Method::DELETE,
         ])
-        .allow_headers([
-            header::AUTHORIZATION,
-            header::CONTENT_TYPE,
-            header::HeaderName::from_static("x-api-key"),
-        ]);
+        .allow_headers(cors_headers());
 
     let cache = redis_cache().await;
 

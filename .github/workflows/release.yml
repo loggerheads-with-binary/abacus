@@ -1,5 +1,7 @@
 # Publishes the container images to ghcr.io/loggerheads-with-binary/abacus-{api,migrate,ui,docs}
 # when a version tag is pushed:  git tag v1.0.0 && git push origin v1.0.0
+# The same tag also publishes the docs site to GitHub Pages (job `pages`), one folder per version, at https://loggerheads-with-binary.github.io/abacus/<version>/.
+# One-time setup, after the first release: repo Settings > Pages > Source = "Deploy from a branch", gh-pages, / (root).
 # Tags published: 1.0.0, 1.0, and latest, each a multi-arch (linux/amd64 + linux/arm64) manifest.
 #
 # Each architecture is built on a native runner (no QEMU emulation): `build` pushes one image per platform by digest,
@@ -100,3 +102,64 @@ jobs:
             $(printf '${{ env.REGISTRY }}/abacus-${{ matrix.image }}@sha256:%s ' *)
       - name: Inspect
         run: docker buildx imagetools inspect ${{ env.REGISTRY }}/abacus-${{ matrix.image }}:${{ steps.meta.outputs.version }}
+  # The docs are a static export, published per version like docs.rs:
+  #   /abacus/1.2.3/  /abacus/1.2/  /abacus/latest/   (1.2 and latest move with each release; 1.2.3 never changes)
+  # They live on the gh-pages branch; older versions stay because each release only replaces its own folders.
+  # A base path is baked into every build, so each folder is a separate build.
+  # The hosted copy cannot know anyone's API URL, so its samples and try-it console use an example host.
+  pages:
+    name: publish docs to GitHub Pages
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    concurrency:
+      group: pages
+      cancel-in-progress: false
+    env:
+      NEXT_PUBLIC_API_URL: https://abacus-api.example.com
+      NEXT_PUBLIC_APP_URL: https://abacus.example.com
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: site/package-lock.json
+      - run: npm ci
+        working-directory: site
+      - name: Build one copy per version name
+        working-directory: site
+        run: |
+          version="${GITHUB_REF_NAME#v}"
+          names="$version"
+          # a pre-release (1.2.3-rc.1) must not take over 1.2 or latest
+          case "$version" in *-*) ;; *) names="$version $(echo "$version" | cut -d. -f1,2) latest" ;; esac
+          for name in $names; do
+            rm -rf out
+            NEXT_PUBLIC_BASE_PATH="/${{ github.event.repository.name }}/$name" npm run build
+            mkdir -p ../dist/"$name" && cp -R out/. ../dist/"$name"/
+          done
+          ls ../dist
+      - name: Publish to the gh-pages branch
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          if git ls-remote --exit-code --heads origin gh-pages >/dev/null; then
+            git fetch --depth=1 origin gh-pages
+            git worktree add /tmp/pages FETCH_HEAD
+          else
+            git worktree add --detach /tmp/pages
+            git -C /tmp/pages checkout --orphan gh-pages
+            git -C /tmp/pages rm -rf -q .
+          fi
+          cd /tmp/pages
+          touch .nojekyll   # serve the _next/ folder as is
+          for d in "$GITHUB_WORKSPACE"/dist/*; do
+            rm -rf "$(basename "$d")"
+            cp -R "$d" .
+          done
+          # /abacus/ itself goes to the newest docs
+          printf '<!doctype html><meta http-equiv="refresh" content="0; url=latest/docs/"><a href="latest/docs/">abacus documentation</a>\n' > index.html
+          git add -A
+          git commit -m "docs for ${GITHUB_REF_NAME}"
+          git push origin HEAD:gh-pages

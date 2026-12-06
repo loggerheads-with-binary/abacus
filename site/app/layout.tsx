@@ -16,7 +16,7 @@ export default function Layout({ children }: LayoutProps<'/'>) {
     <html lang="en" className={inter.className} suppressHydrationWarning>
       <body className="flex flex-col min-h-screen">
         <Provider>{children}</Provider>
-        <Script src="/hover-preview.js" strategy="afterInteractive" />
+        <Script src={`${process.env.NEXT_PUBLIC_BASE_PATH ?? ''}/hover-preview.js`} strategy="afterInteractive" />
       </body>
     </html>
   );

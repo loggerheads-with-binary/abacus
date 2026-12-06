@@ -189,6 +189,27 @@ export interface ApiKey {
   revoked: boolean;
   created_at: string;
   created_by: string | null;
+  kind: KeyKind;
+  expires_at: string | null;
+  expired: boolean;
+  default_namespace: string | null;
+  default_environment: string | null;
+  tags: string[];
+  allowed_ips: string[];
+}
+
+export type KeyKind = "user" | "service" | "client" | "generator" | "access";
+
+export interface KeyUsageRow {
+  key_name: string;
+  calls: number;
+  ok: number;
+  failed: number;
+  ips: number;
+  clients: number;
+  first_seen: string;
+  last_seen: string;
+  ip_list: string | null;
 }
 
 export interface EvaluateResult {

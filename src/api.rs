@@ -1,7 +1,7 @@
 use crate::{
     AppState,
     approvals::{self, Entry},
-    auth::{self, authenticate},
+    auth::{self, authenticate, authenticate_eval},
     db::{self, Target},
     error::AppError,
     eval, keys,
@@ -57,6 +57,22 @@ pub fn router(s: AppState) -> Router {
         .merge(crate::system::routes())
         .merge(crate::notice::routes())
         .with_state(s)
+        .layer(axum::middleware::from_fn(stamp_ip))
+}
+/// Records the caller's address in a header for `authenticate` (IP allow-lists), replacing anything the client sent.
+async fn stamp_ip(
+    mut req: axum::extract::Request,
+    next: axum::middleware::Next,
+) -> axum::response::Response {
+    let ip = req
+        .extensions()
+        .get::<ConnectInfo<std::net::SocketAddr>>()
+        .map(|c| crate::accesslog::client_ip(req.headers(), c.0));
+    req.headers_mut().remove(auth::IP_HEADER);
+    if let Some(v) = ip.and_then(|ip| axum::http::HeaderValue::from_str(&ip).ok()) {
+        req.headers_mut().insert(auth::IP_HEADER, v);
+    }
+    next.run(req).await
 }
 
 /// Liveness plus a database round trip: 503 when the database cannot answer.
@@ -998,9 +1014,10 @@ fn default_ns() -> String {
 
 #[derive(Deserialize)]
 struct EvalBody {
-    #[serde(default = "default_ns")]
-    namespace: String,
-    environment: String,
+    /// Omitted = the key's default namespace, else `default`.
+    namespace: Option<String>,
+    /// Omitted = the key's default environment.
+    environment: Option<String>,
     flag: String,
     /// Hash input for stickiness / rotation. Required by most strategies.
     subject_id: Option<String>,
@@ -1021,8 +1038,18 @@ async fn evaluate(
     h: HeaderMap,
     Json(b): Json<EvalBody>,
 ) -> R {
-    let p = authenticate(&s, &h).await?;
-    forbid_unless(p.can_read(&b.namespace, Some(&b.environment)))?;
+    let p = authenticate_eval(&s, &h).await?;
+    let namespace = b
+        .namespace
+        .clone()
+        .or_else(|| p.default_ns.clone())
+        .unwrap_or_else(default_ns);
+    let environment = b
+        .environment
+        .clone()
+        .or_else(|| p.default_env.clone())
+        .ok_or_else(|| bad("environment is required: this key has no default environment"))?;
+    forbid_unless(p.can_read(&namespace, Some(&environment)))?;
     crate::accesslog::check_tags(&b.tags)?;
     let client = crate::accesslog::Client {
         name: crate::accesslog::client_name(&h),
@@ -1032,9 +1059,9 @@ async fn evaluate(
     // Calls that did not serve a variant are logged too: the caller is authorized, so these are real clients with a stale or wrong reference.
     let miss = |outcome: &'static str| {
         s.access.record(crate::accesslog::Entry {
-            namespace: b.namespace.clone(),
+            namespace: namespace.clone(),
             flag: b.flag.chars().take(200).collect(),
-            env: b.environment.clone(),
+            env: environment.clone(),
             event_id: b.event_id.clone(),
             subject: b.subject_id.clone(),
             attempt: b.attempt.map(i64::from),
@@ -1047,10 +1074,24 @@ async fn evaluate(
             client: client.clone(),
         })
     };
-    let Some(flag) = s.cache.flag(&s.db, &b.namespace, &b.flag).await? else {
+    let Some(flag) = s.cache.flag(&s.db, &namespace, &b.flag).await? else {
         miss("unknown_flag");
         return Err(AppError::NotFound("flag not found".into()));
     };
+    // Client keys see only flags tagged for them. A flag outside their tags answers like a missing one.
+    if let Some(allowed) = &p.tags {
+        let c = db::connect(&s.db).await?;
+        let mut r = c
+            .query(
+                "SELECT 1 FROM flag_tags WHERE namespace = ?1 AND flag_key = ?2 AND tag IN (SELECT value FROM json_each(?3)) LIMIT 1",
+                params![namespace.as_str(), b.flag.as_str(), serde_json::to_string(allowed)?],
+            )
+            .await?;
+        if r.next().await?.is_none() {
+            miss("unknown_flag");
+            return Err(AppError::NotFound("flag not found".into()));
+        }
+    }
     if b.kind.is_some_and(|k| k != flag.kind) {
         miss("kind_mismatch");
         let (is, asked) = if flag.kind == Kind::Boolean {
@@ -1065,14 +1106,14 @@ async fn evaluate(
     }
     let (version, cfg) = s
         .cache
-        .config(&s.db, &b.namespace, &b.flag, &b.environment)
+        .config(&s.db, &namespace, &b.flag, &environment)
         .await?
         .ok_or_else(|| AppError::NotFound("flag has no config in this environment".into()))?;
     let ctx = eval::Ctx {
         subject_id: b.subject_id.as_deref(),
         attempt: b.attempt,
     };
-    let out = eval::evaluate(&b.namespace, &b.flag, &cfg, &ctx, Utc::now())?;
+    let out = eval::evaluate(&namespace, &b.flag, &cfg, &ctx, Utc::now())?;
     let value = flag
         .variants
         .iter()
@@ -1083,9 +1124,9 @@ async fn evaluate(
         })?;
     // The tracing line leaves subject_id out (may be PII); the access log keeps it per ABACUS_ACCESS_LOG_SUBJECTS (hashed by default).
     s.access.record(crate::accesslog::Entry {
-        namespace: b.namespace.clone(),
+        namespace: namespace.clone(),
         flag: b.flag.clone(),
-        env: b.environment.clone(),
+        env: environment.clone(),
         event_id: b.event_id.clone(),
         subject: b.subject_id.clone(),
         attempt: b.attempt.map(i64::from),
@@ -1097,9 +1138,9 @@ async fn evaluate(
         outcome: "ok",
         client,
     });
-    tracing::info!(event_id = b.event_id.as_deref(), namespace = %b.namespace, environment = %b.environment, flag = %b.flag, variant = %out.variant, reason = out.reason, version, "evaluated");
+    tracing::info!(event_id = b.event_id.as_deref(), namespace = %namespace, environment = %environment, flag = %b.flag, variant = %out.variant, reason = out.reason, version, "evaluated");
     Ok(Json(json!({
-        "event_id": b.event_id, "namespace": b.namespace, "environment": b.environment, "flag": b.flag,
+        "event_id": b.event_id, "namespace": namespace, "environment": environment, "flag": b.flag,
         "variant": out.variant, "value": value, "reason": out.reason, "version": version,
     })))
 }

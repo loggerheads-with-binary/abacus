@@ -9,6 +9,8 @@ const config = {
   // /docs/foo/ -> out/docs/foo/index.html, which plain file servers resolve without rewrites.
   trailingSlash: true,
   images: { unoptimized: true },
+  // Set only for GitHub Pages project hosting (e.g. /abacus); empty means served from the root.
+  basePath: process.env.NEXT_PUBLIC_BASE_PATH || undefined,
   reactStrictMode: true,
 };
 

@@ -1,8 +1,8 @@
-import { Badge, Box, Center, Group, Stack, Text, ThemeIcon, Title } from "@mantine/core";
-import type { Icon } from "@tabler/icons-react";
+import { Badge, Box, Center, FileInput, Group, Stack, Text, ThemeIcon, Title } from "@mantine/core";
+import { IconUpload, type Icon } from "@tabler/icons-react";
 import { useId, type ReactNode } from "react";
 import { useEnvDetails, useTags } from "../hooks";
-import { autoTagColor, readableText } from "../util";
+import { autoTagColor, notifyError, readableText } from "../util";
 
 /** Abacus mark: three rods with beads, on the brand gradient. */
 export function Logo({ size = 32 }: { size?: number }) {
@@ -136,4 +136,27 @@ export function ago(iso?: string | null) {
   const [div, name] = s < 3600 ? [60, "minute"] : s < 86400 ? [3600, "hour"] : [86400, "day"];
   const n = Math.max(1, Math.round(s / (div as number)));
   return `${n} ${name}${n > 1 ? "s" : ""} ago`;
+}
+
+/** Picks a .json schema file and hands back the parsed schema and the file name without ".json". */
+export function SchemaFile({ onLoad, loading }: { onLoad: (schema: unknown, name: string) => void; loading?: boolean }) {
+  return (
+    <FileInput
+      size="xs"
+      clearable
+      leftSection={<IconUpload size={14} />}
+      accept="application/json,.json"
+      placeholder="Upload a .json schema file"
+      value={null}
+      disabled={loading}
+      onChange={async (f) => {
+        if (!f) return;
+        try {
+          onLoad(JSON.parse(await f.text()), f.name.replace(/\.json$/i, ""));
+        } catch {
+          notifyError(new Error("File is not valid JSON"), "Could not read schema");
+        }
+      }}
+    />
+  );
 }
