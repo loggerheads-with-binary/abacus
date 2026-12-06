@@ -1,0 +1,77 @@
+3:"$Sreact.fragment"
+4:"/abacus/0.1.0/_next/static/chunks/2uadnodmnslhw.js"
+5:"/abacus/0.1.0/_next/static/chunks/0dnk0o1y3qmvu.js"
+6:"/abacus/0.1.0/_next/static/chunks/1yff8alamo4nq.js"
+7:"/abacus/0.1.0/_next/static/chunks/0ihk_tl919y13.js"
+8:"/abacus/0.1.0/_next/static/chunks/2r6xx-07elvx1.js"
+9:"/abacus/0.1.0/_next/static/chunks/2ao7jbxi8u1q2.js"
+a:I[39756,["$4","$5","$6","$7","$8","$9"],"default"]
+b:I[37457,["$4","$5","$6","$7","$8","$9"],"default"]
+10:"/abacus/0.1.0/_next/static/chunks/3bgiacqk-eqia.js"
+11:"/abacus/0.1.0/_next/static/chunks/1swdzf04-kbm-.js"
+12:"/abacus/0.1.0/_next/static/chunks/15w-souodf6ih.js"
+13:"/abacus/0.1.0/_next/static/chunks/3s7zkhk8pyjg2.js"
+14:"/abacus/0.1.0/_next/static/chunks/40gbu9qnpwc-v.js"
+15:"/abacus/0.1.0/_next/static/chunks/166fcs9xjlhud.js"
+16:I[46830,["$4","$5","$6","$7","$8","$9","$10","$11","$12","$13","$14","$15"],"DocsPage"]
+17:I[46830,["$4","$5","$6","$7","$8","$9","$10","$11","$12","$13","$14","$15"],"DocsTitle"]
+18:I[46830,["$4","$5","$6","$7","$8","$9","$10","$11","$12","$13","$14","$15"],"DocsDescription"]
+19:I[46830,["$4","$5","$6","$7","$8","$9","$10","$11","$12","$13","$14","$15"],"DocsBody"]
+1a:I[94157,["$4","$5","$6","$7","$8","$9","$10","$11","$12","$13","$14","$15"],"Heading"]
+1b:I[47873,["$4","$5","$6","$7","$8","$9","$10","$11","$12","$13","$14","$15"],"default"]
+41:"ViewportBoundary"
+42:I[97367,["$4","$5","$6","$7","$8","$9"],"$41"]
+43:"MetadataBoundary"
+44:I[97367,["$4","$5","$6","$7","$8","$9"],"$43"]
+45:"$Sreact.suspense"
+d:X
+d:C
+e:X
+f:[["children",{"s":"__PAGE__","h":160,"d":{"r":["$","$3","c",{"children":[["$","$L16",null,{"toc":[{"depth":2,"url":"#approval","title":"Approval"},{"depth":2,"url":"#api-key","title":"API key"},{"depth":2,"url":"#attempt","title":"Attempt"},{"depth":2,"url":"#bucket","title":"Bucket"},{"depth":2,"url":"#cumulative-range","title":"Cumulative range"},{"depth":2,"url":"#environment","title":"Environment"},{"depth":2,"url":"#environment-config","title":"Environment config"},{"depth":2,"url":"#event-id","title":"Event id"},{"depth":2,"url":"#flag","title":"Flag"},{"depth":2,"url":"#kill-switch","title":"Kill switch"},{"depth":2,"url":"#namespace","title":"Namespace"},{"depth":2,"url":"#off-variant","title":"Off variant"},{"depth":2,"url":"#override","title":"Override"},{"depth":2,"url":"#passkey","title":"Passkey"},{"depth":2,"url":"#phase","title":"Phase"},{"depth":2,"url":"#principal","title":"Principal"},{"depth":2,"url":"#promotion","title":"Promotion"},{"depth":2,"url":"#reason","title":"Reason"},{"depth":2,"url":"#salt","title":"Salt"},{"depth":2,"url":"#session","title":"Session"},{"depth":2,"url":"#stickiness","title":"Stickiness"},{"depth":2,"url":"#subject-id","title":"Subject id"},{"depth":2,"url":"#super-admin","title":"Super admin"},{"depth":2,"url":"#variant","title":"Variant"},{"depth":2,"url":"#version","title":"Version"}],"children":[["$","$L17",null,{"children":"Glossary"}],["$","$L18",null,{"children":"Short definitions of the terms used across the abacus documentation."}],["$","$L19",null,{"children":[["$","p",null,{"children":"One-line definitions, each linking to the page that explains it properly."}],"\n",["$","$L1a",null,{"as":"h2","id":"approval","children":"Approval"}],"\n",["$","p",null,{"children":["A held ",["$","$L1b",null,{"href":"/docs/promotion/","children":"promotion"}]," into an environment that the requester may not change directly. Someone else decides it. See ",["$","$L1b",null,{"href":"/docs/approvals/","children":"approvals"}],"."]}],"\n",["$","$L1a",null,{"as":"h2","id":"api-key","children":"API key"}],"\n",["$","p",null,{"children":["A token (",["$","code",null,{"children":"abk_…"}],") minted by a user for a service, never more powerful than its creator. See ",["$","$L1b",null,{"href":"/docs/api-keys/","children":"API keys"}],"."]}],"\n",["$","$L1a",null,{"as":"h2","id":"attempt","children":"Attempt"}],"\n",["$","p",null,{"children":["A 1-based counter you send on evaluation; only the ",["$","$L1b",null,{"href":"/docs/strategies/rotation/","children":"rotation strategy"}]," uses it."]}],"\n",["$","$L1a",null,{"as":"h2","id":"bucket","children":"Bucket"}],"\n",["$","p",null,{"children":["A share of subjects, expressed as a percentage, that receives one variant in a ",["$","$L1b",null,{"href":"/docs/strategies/percentage/","children":"percentage"}]," or ",["$","$L1b",null,{"href":"/docs/strategies/phased/","children":"phased"}]," strategy."]}],"\n",["$","$L1a",null,{"as":"h2","id":"cumulative-range","children":"Cumulative range"}],"\n",["$","p",null,{"children":["The slice of 0 to 100 a bucket owns when buckets are laid end to end. See ",["$","$L1b",null,{"href":"/docs/bucketing/#cumulative-ranges","children":"bucketing"}],"."]}],"\n",["$","$L1a",null,{"as":"h2","id":"environment","children":"Environment"}],"\n",["$","p",null,{"children":["A deployment stage (",["$","code",null,{"children":"dev"}],", ",["$","code",null,{"children":"prod"}],") with its own config for every flag. See ",["$","$L1b",null,{"href":"/docs/concepts/#environments","children":"concepts"}],"."]}],"\n",["$","$L1a",null,{"as":"h2","id":"environment-config","children":"Environment config"}],"\n",["$","p",null,{"children":["The enabled flag, off variant, salt, strategy and overrides of one flag in one environment, with a version. See ",["$","$L1b",null,{"href":"/docs/concepts/#environment-configs","children":"concepts"}],"."]}],"\n",["$","$L1a",null,{"as":"h2","id":"event-id","children":"Event id"}],"\n",["$","p",null,{"children":["An optional opaque id echoed in the evaluation response and written to the log. See ",["$","$L1b",null,{"href":"/docs/evaluation/","children":"evaluation"}],"."]}],"\n",["$","$L1a",null,{"as":"h2","id":"flag","children":"Flag"}],"\n",["$","p",null,{"children":["A named decision point with variants, living in a namespace. A boolean flag has the variants ",["$","code",null,{"children":"true"}]," and ",["$","code",null,{"children":"false"}],". See ",["$","$L1b",null,{"href":"/docs/flags/","children":"flags"}],"."]}],"\n",["$","$L1a",null,{"as":"h2","id":"kill-switch","children":"Kill switch"}],"\n","$L1c","\n","$L1d","\n","$L1e","\n","$L1f","\n","$L20","\n","$L21","\n","$L22","\n","$L23","\n","$L24","\n","$L25","\n","$L26","\n","$L27","\n","$L28","\n","$L29","\n","$L2a","\n","$L2b","\n","$L2c","\n","$L2d","\n","$L2e","\n","$L2f","\n","$L30","\n","$L31","\n","$L32","\n","$L33","\n","$L34","\n","$L35","\n","$L36","\n","$L37","\n","$L38","\n","$L39","\n","$L3a"]}]]}],["$L3b","$L3c","$L3d","$L3e"],"$L3f"]}],"p":"$@40","v":null,"s":"$e"}}]]
+2:[["children",{"s":{"n":"slug","t":"oc","k":"glossary","s":[]},"h":64,"d":{"r":["$","$3","c",{"children":[null,["$","$La",null,{"parallelRouterKey":"children","template":["$","$Lb",null,{}]}]]}],"p":"$@c","v":"$d","s":"$e"},"c":"$Qf"}]]
+1:[["children",{"s":"docs","h":32,"c":"$Q2"}]]
+0:{"t":{"t":{"s":"","h":80,"c":"$Q1"},"h":{"r":["$","$3","h",{"children":[null,["$","$L42",null,{"children":[["$","meta","0",{"charSet":"utf-8"}],["$","meta","1",{"name":"viewport","content":"width=device-width, initial-scale=1"}]]}],["$","$L44",null,{"children":[["$","div",null,{"hidden":true,"children":["$","$45",null,{"name":"Next.Metadata","children":[["$","title","0",{"children":"Glossary | abacus"}],["$","meta","1",{"name":"description","content":"Short definitions of the terms used across the abacus documentation."}]]}]}],null]}],["$","meta",null,{"name":"next-size-adjust","content":""}]]}],"p":"$@46","v":null,"s":"$e"}},"u":"$@47","b":"aLIIzKUqO4Q0fpbF6Dhb0"}
+48:I[97367,["$4","$5","$6","$7","$8","$9"],"OutletBoundary"]
+1c:["$","p",null,{"children":[["$","code",null,{"children":"enabled: false"}]," on a config: the off variant is served regardless of the strategy. See ",["$","$L1b",null,{"href":"/docs/flags/#enabled-and-the-kill-switch","children":"flags"}],"."]}]
+1d:["$","$L1a",null,{"as":"h2","id":"namespace","children":"Namespace"}]
+1e:["$","p",null,{"children":["A grouping of flags, with ",["$","code",null,{"children":"default"}]," built in. See ",["$","$L1b",null,{"href":"/docs/concepts/#namespaces","children":"concepts"}],"."]}]
+1f:["$","$L1a",null,{"as":"h2","id":"off-variant","children":"Off variant"}]
+20:["$","p",null,{"children":["The variant served when a config is disabled or a phased rollout has not started. See ",["$","$L1b",null,{"href":"/docs/flags/#off_variant","children":"flags"}],"."]}]
+21:["$","$L1a",null,{"as":"h2","id":"override","children":"Override"}]
+22:["$","p",null,{"children":["A per-",["$","code",null,{"children":"subject_id"}]," variant that takes priority over the strategy. See ",["$","$L1b",null,{"href":"/docs/flags/#overrides","children":"flags"}],"."]}]
+23:["$","$L1a",null,{"as":"h2","id":"passkey","children":"Passkey"}]
+24:["$","p",null,{"children":["A WebAuthn credential that lets a user log in without a password. See ",["$","$L1b",null,{"href":"/docs/authentication/#passkeys","children":"authentication"}],"."]}]
+25:["$","$L1a",null,{"as":"h2","id":"phase","children":"Phase"}]
+26:["$","p",null,{"children":["One step of a ",["$","$L1b",null,{"href":"/docs/strategies/phased/","children":"phased strategy"}],": a time and the buckets that apply from then."]}]
+27:["$","$L1a",null,{"as":"h2","id":"principal","children":"Principal"}]
+28:["$","p",null,{"children":["Whoever makes a request: a logged-in user or an API key. See ",["$","$L1b",null,{"href":"/docs/users-and-roles/","children":"users and roles"}],"."]}]
+29:["$","$L1a",null,{"as":"h2","id":"promotion","children":"Promotion"}]
+2a:["$","p",null,{"children":["Copying configs from one environment to another. See ",["$","$L1b",null,{"href":"/docs/promotion/","children":"promotion"}],"."]}]
+2b:["$","$L1a",null,{"as":"h2","id":"reason","children":"Reason"}]
+2c:["$","p",null,{"children":["The field in an evaluation response saying why a variant was chosen. See ",["$","$L1b",null,{"href":"/docs/evaluation/#reasons","children":"evaluation"}],"."]}]
+2d:["$","$L1a",null,{"as":"h2","id":"salt","children":"Salt"}]
+2e:["$","p",null,{"children":["Text mixed into the hash that decides a subject's bucket. Changing it reshuffles everyone. See ",["$","$L1b",null,{"href":"/docs/bucketing/#salt","children":"bucketing"}],"."]}]
+2f:["$","$L1a",null,{"as":"h2","id":"session","children":"Session"}]
+30:["$","p",null,{"children":["A login token (",["$","code",null,{"children":"abs_…"}],") for a user, valid for a limited time. See ",["$","$L1b",null,{"href":"/docs/authentication/#sessions","children":"authentication"}],"."]}]
+31:["$","$L1a",null,{"as":"h2","id":"stickiness","children":"Stickiness"}]
+32:["$","p",null,{"children":["Whether the same subject id always gets the same variant (",["$","code",null,{"children":"id"}],") or a fresh draw each call (",["$","code",null,{"children":"random"}],"). See ",["$","$L1b",null,{"href":"/docs/bucketing/#stickiness","children":"bucketing"}],"."]}]
+33:["$","$L1a",null,{"as":"h2","id":"subject-id","children":"Subject id"}]
+34:["$","p",null,{"children":["The id you evaluate for (a user, device or organisation), used as the hash input. See ",["$","$L1b",null,{"href":"/docs/concepts/#identifiers","children":"concepts"}],"."]}]
+35:["$","$L1a",null,{"as":"h2","id":"super-admin","children":"Super admin"}]
+36:["$","p",null,{"children":["The seeded, undeletable initial user, with the same permissions as an admin. See ",["$","$L1b",null,{"href":"/docs/users-and-roles/#super-admin","children":"users and roles"}],"."]}]
+37:["$","$L1a",null,{"as":"h2","id":"variant","children":"Variant"}]
+38:["$","p",null,{"children":["One of the values a flag can return, with a key and a JSON value. See ",["$","$L1b",null,{"href":"/docs/concepts/#flags-and-variants","children":"concepts"}],"."]}]
+39:["$","$L1a",null,{"as":"h2","id":"version","children":"Version"}]
+3a:["$","p",null,{"children":["The integer that increases on every write to a config, used for ",["$","code",null,{"children":"if_version"}]," concurrency. See ",["$","$L1b",null,{"href":"/docs/flags/#versions-and-if_version","children":"flags"}],"."]}]
+3b:["$","script","script-0",{"src":"/abacus/0.1.0/_next/static/chunks/15w-souodf6ih.js","async":true}]
+3c:["$","script","script-1",{"src":"/abacus/0.1.0/_next/static/chunks/3s7zkhk8pyjg2.js","async":true}]
+3d:["$","script","script-2",{"src":"/abacus/0.1.0/_next/static/chunks/40gbu9qnpwc-v.js","async":true}]
+3e:["$","script","script-3",{"src":"/abacus/0.1.0/_next/static/chunks/166fcs9xjlhud.js","async":true}]
+3f:["$","$L48",null,{"children":["$","$45",null,{"name":"Next.MetadataOutlet","children":"$@49"}]}]
+47:true
+e:300
+49:null
+e:C
+c:"$undefined"
+46:"$undefined"
+40:"$undefined"

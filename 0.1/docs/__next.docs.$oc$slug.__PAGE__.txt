@@ -1,0 +1,47 @@
+3:"$Sreact.fragment"
+4:"/abacus/0.1/_next/static/chunks/2xq60-y_cgmwy.js"
+5:"/abacus/0.1/_next/static/chunks/0dnk0o1y3qmvu.js"
+6:"/abacus/0.1/_next/static/chunks/1yff8alamo4nq.js"
+7:"/abacus/0.1/_next/static/chunks/0ihk_tl919y13.js"
+8:"/abacus/0.1/_next/static/chunks/2r6xx-07elvx1.js"
+9:"/abacus/0.1/_next/static/chunks/1k3duhx8b7p9m.js"
+a:I[39756,["$4","$5","$6","$7","$8","$9"],"default"]
+b:I[37457,["$4","$5","$6","$7","$8","$9"],"default"]
+10:"/abacus/0.1/_next/static/chunks/3bgiacqk-eqia.js"
+11:"/abacus/0.1/_next/static/chunks/1swdzf04-kbm-.js"
+12:"/abacus/0.1/_next/static/chunks/15w-souodf6ih.js"
+13:"/abacus/0.1/_next/static/chunks/3s7zkhk8pyjg2.js"
+14:"/abacus/0.1/_next/static/chunks/40gbu9qnpwc-v.js"
+15:"/abacus/0.1/_next/static/chunks/166fcs9xjlhud.js"
+16:I[46830,["$4","$5","$6","$7","$8","$9","$10","$11","$12","$13","$14","$15"],"DocsPage"]
+17:I[46830,["$4","$5","$6","$7","$8","$9","$10","$11","$12","$13","$14","$15"],"DocsTitle"]
+18:I[46830,["$4","$5","$6","$7","$8","$9","$10","$11","$12","$13","$14","$15"],"DocsDescription"]
+19:I[46830,["$4","$5","$6","$7","$8","$9","$10","$11","$12","$13","$14","$15"],"DocsBody"]
+1a:I[47873,["$4","$5","$6","$7","$8","$9","$10","$11","$12","$13","$14","$15"],"default"]
+1b:I[94157,["$4","$5","$6","$7","$8","$9","$10","$11","$12","$13","$14","$15"],"Heading"]
+23:"ViewportBoundary"
+24:I[97367,["$4","$5","$6","$7","$8","$9"],"$23"]
+25:"MetadataBoundary"
+26:I[97367,["$4","$5","$6","$7","$8","$9"],"$25"]
+27:"$Sreact.suspense"
+d:X
+d:C
+e:X
+f:[["children",{"s":"__PAGE__","h":160,"d":{"r":["$","$3","c",{"children":[["$","$L16",null,{"toc":[{"depth":2,"url":"#what-it-does","title":"What it does"},{"depth":2,"url":"#how-it-is-put-together","title":"How it is put together"},{"depth":2,"url":"#where-to-go-next","title":"Where to go next"}],"children":[["$","$L17",null,{"children":"Introduction"}],["$","$L18",null,{"children":"What abacus is, how it is put together, and where to start."}],["$","$L19",null,{"children":[["$","p",null,{"children":["abacus is a self-hosted service for feature flags and A/B tests. A service asks it which ",["$","$L1a",null,{"href":"/docs/glossary/#variant","children":"variant"}]," of a ",["$","$L1a",null,{"href":"/docs/glossary/#flag","children":"flag"}]," a given user should see, and abacus answers from the configuration you manage per ",["$","$L1a",null,{"href":"/docs/glossary/#environment","children":"environment"}],"."]}],"\n",["$","p",null,{"children":["A boolean feature flag is simply an experiment with two variants, ",["$","code",null,{"children":"true"}]," and ",["$","code",null,{"children":"false"}],". A/B/n tests are the same thing with your own variants, so there is one model, one set of ",["$","$L1a",null,{"href":"/docs/strategies/","children":"strategies"}]," and one evaluation call for both."]}],"\n",["$","$L1b",null,{"as":"h2","id":"what-it-does","children":"What it does"}],"\n",["$","ul",null,{"children":["\n",["$","li",null,{"children":[["$","strong",null,{"children":"Bucketing strategies."}]," Fixed percentages (",["$","$L1a",null,{"href":"/docs/strategies/percentage/","children":"percentage"}],"), percentages that change over time (",["$","$L1a",null,{"href":"/docs/strategies/phased/","children":"phased"}],"), a per-user walk through the variants across attempts (",["$","$L1a",null,{"href":"/docs/strategies/rotation/","children":"rotation"}],"), timed switches (",["$","$L1a",null,{"href":"/docs/strategies/scheduled/","children":"scheduled"}],") and a constant (",["$","$L1a",null,{"href":"/docs/strategies/static/","children":"static"}],"). Assignment is a hash of the subject id, so it is ",["$","$L1a",null,{"href":"/docs/bucketing/#stickiness","children":"sticky"}]," without storing anything."]}],"\n",["$","li",null,{"children":[["$","strong",null,{"children":"Environments and namespaces."}]," The same flag has an independent ",["$","$L1a",null,{"href":"/docs/concepts/#environment-configs","children":"config"}]," in each environment. Configs are ",["$","$L1a",null,{"href":"/docs/promotion/","children":"promoted"}]," between environments, optionally through an ",["$","$L1a",null,{"href":"/docs/approvals/","children":"approval"}],"."]}],"\n",["$","li",null,{"children":[["$","strong",null,{"children":"Access control."}]," ",["$","$L1a",null,{"href":"/docs/users-and-roles/","children":"Users"}]," with namespace and environment scopes sign in with a ",["$","$L1a",null,{"href":"/docs/authentication/","children":"password or passkeys"}]," and can mint ",["$","$L1a",null,{"href":"/docs/api-keys/","children":"API keys"}]," for services."]}],"\n",["$","li",null,{"children":[["$","strong",null,{"children":"Audit trail."}]," Every change is recorded in the ",["$","$L1a",null,{"href":"/docs/audit-log/","children":"audit log"}],"."]}],"\n"]}],"\n",["$","$L1b",null,{"as":"h2","id":"how-it-is-put-together","children":"How it is put together"}],"\n",["$","p",null,{"children":["A single Rust binary (axum) exposes a JSON HTTP API and stores everything in ",["$","$L1a",null,{"href":"/docs/deployment/#database","children":"libSQL"}],". The React dashboard and this documentation site are separate static front ends that talk to it. The schema is applied by you, not by the binary: see ",["$","$L1a",null,{"href":"/docs/deployment/","children":"deployment"}],"."]}],"\n",["$","p",null,{"children":["The dashboard lives wherever you deploy it (",["$","code",null,{"children":"http://localhost:5173"}]," in the default setup). The ",["$","$L1a",null,{"href":"/docs/api-overview/","children":"API reference"}]," documents every endpoint, with request and response schemas, code samples in several languages and a try-it console."]}],"\n",["$","$L1b",null,{"as":"h2","id":"where-to-go-next","children":"Where to go next"}],"\n","$L1c"]}]]}],["$L1d","$L1e","$L1f","$L20"],"$L21"]}],"p":"$@22","v":null,"s":"$e"}}]]
+2:[["children",{"s":{"n":"slug","t":"oc","k":"","s":[]},"h":64,"d":{"r":["$","$3","c",{"children":[null,["$","$La",null,{"parallelRouterKey":"children","template":["$","$Lb",null,{}]}]]}],"p":"$@c","v":"$d","s":"$e"},"c":"$Qf"}]]
+1:[["children",{"s":"docs","h":32,"c":"$Q2"}]]
+0:{"t":{"t":{"s":"","h":80,"c":"$Q1"},"h":{"r":["$","$3","h",{"children":[null,["$","$L24",null,{"children":[["$","meta","0",{"charSet":"utf-8"}],["$","meta","1",{"name":"viewport","content":"width=device-width, initial-scale=1"}]]}],["$","$L26",null,{"children":[["$","div",null,{"hidden":true,"children":["$","$27",null,{"name":"Next.Metadata","children":[["$","title","0",{"children":"Introduction | abacus"}],["$","meta","1",{"name":"description","content":"What abacus is, how it is put together, and where to start."}]]}]}],null]}],["$","meta",null,{"name":"next-size-adjust","content":""}]]}],"p":"$@28","v":null,"s":"$e"}},"u":"$@29","b":"73-3kvvB_NnMKXa7M7vIR"}
+2a:I[97367,["$4","$5","$6","$7","$8","$9"],"OutletBoundary"]
+1c:["$","ol",null,{"children":["\n",["$","li",null,{"children":[["$","$L1a",null,{"href":"/docs/quickstart/","children":"Quickstart"}],": run abacus and evaluate your first flag in a few minutes."]}],"\n",["$","li",null,{"children":[["$","$L1a",null,{"href":"/docs/concepts/","children":"Core concepts"}],": namespaces, environments, flags, configs and identifiers."]}],"\n",["$","li",null,{"children":[["$","$L1a",null,{"href":"/docs/strategies/","children":"Strategies"}],": pick the right way to split traffic."]}],"\n",["$","li",null,{"children":[["$","$L1a",null,{"href":"/docs/evaluation/","children":"Evaluation"}],": the one call your services make."]}],"\n",["$","li",null,{"children":[["$","$L1a",null,{"href":"/docs/recipes/","children":"Recipes"}],": common setups, such as a 25% to 50% to 100% rollout."]}],"\n",["$","li",null,{"children":[["$","$L1a",null,{"href":"/docs/limitations/","children":"Limitations and roadmap"}],": what iteration 1 deliberately does not do."]}],"\n"]}]
+1d:["$","script","script-0",{"src":"/abacus/0.1/_next/static/chunks/15w-souodf6ih.js","async":true}]
+1e:["$","script","script-1",{"src":"/abacus/0.1/_next/static/chunks/3s7zkhk8pyjg2.js","async":true}]
+1f:["$","script","script-2",{"src":"/abacus/0.1/_next/static/chunks/40gbu9qnpwc-v.js","async":true}]
+20:["$","script","script-3",{"src":"/abacus/0.1/_next/static/chunks/166fcs9xjlhud.js","async":true}]
+21:["$","$L2a",null,{"children":["$","$27",null,{"name":"Next.MetadataOutlet","children":"$@2b"}]}]
+29:true
+e:300
+2b:null
+e:C
+c:"$undefined"
+28:"$undefined"
+22:"$undefined"

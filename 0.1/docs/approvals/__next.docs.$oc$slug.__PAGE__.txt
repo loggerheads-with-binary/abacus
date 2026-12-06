@@ -1,0 +1,55 @@
+3:"$Sreact.fragment"
+4:"/abacus/0.1/_next/static/chunks/2xq60-y_cgmwy.js"
+5:"/abacus/0.1/_next/static/chunks/0dnk0o1y3qmvu.js"
+6:"/abacus/0.1/_next/static/chunks/1yff8alamo4nq.js"
+7:"/abacus/0.1/_next/static/chunks/0ihk_tl919y13.js"
+8:"/abacus/0.1/_next/static/chunks/2r6xx-07elvx1.js"
+9:"/abacus/0.1/_next/static/chunks/1k3duhx8b7p9m.js"
+a:I[39756,["$4","$5","$6","$7","$8","$9"],"default"]
+b:I[37457,["$4","$5","$6","$7","$8","$9"],"default"]
+10:"/abacus/0.1/_next/static/chunks/3bgiacqk-eqia.js"
+11:"/abacus/0.1/_next/static/chunks/1swdzf04-kbm-.js"
+12:"/abacus/0.1/_next/static/chunks/15w-souodf6ih.js"
+13:"/abacus/0.1/_next/static/chunks/3s7zkhk8pyjg2.js"
+14:"/abacus/0.1/_next/static/chunks/40gbu9qnpwc-v.js"
+15:"/abacus/0.1/_next/static/chunks/166fcs9xjlhud.js"
+16:I[46830,["$4","$5","$6","$7","$8","$9","$10","$11","$12","$13","$14","$15"],"DocsPage"]
+17:I[46830,["$4","$5","$6","$7","$8","$9","$10","$11","$12","$13","$14","$15"],"DocsTitle"]
+18:I[46830,["$4","$5","$6","$7","$8","$9","$10","$11","$12","$13","$14","$15"],"DocsDescription"]
+19:I[46830,["$4","$5","$6","$7","$8","$9","$10","$11","$12","$13","$14","$15"],"DocsBody"]
+1a:I[47873,["$4","$5","$6","$7","$8","$9","$10","$11","$12","$13","$14","$15"],"default"]
+1b:I[94157,["$4","$5","$6","$7","$8","$9","$10","$11","$12","$13","$14","$15"],"Heading"]
+2b:"ViewportBoundary"
+2c:I[97367,["$4","$5","$6","$7","$8","$9"],"$2b"]
+2d:"MetadataBoundary"
+2e:I[97367,["$4","$5","$6","$7","$8","$9"],"$2d"]
+2f:"$Sreact.suspense"
+d:X
+d:C
+e:X
+f:[["children",{"s":"__PAGE__","h":160,"d":{"r":["$","$3","c",{"children":[["$","$L16",null,{"toc":[{"depth":2,"url":"#who-needs-approval","title":"Who needs approval"},{"depth":2,"url":"#the-request","title":"The request"},{"depth":2,"url":"#deciding","title":"Deciding"},{"depth":2,"url":"#stale-requests","title":"Stale requests"},{"depth":2,"url":"#cancelling","title":"Cancelling"}],"children":[["$","$L17",null,{"children":"Approvals"}],["$","$L18",null,{"children":"How promotions into protected environments are held for another user, who may decide, and why a request can go stale."}],["$","$L19",null,{"children":[["$","p",null,{"children":["Approvals add a second pair of eyes to changes in the environments that matter. A user whose ",["$","code",null,{"children":"approval_envs"}]," include ",["$","code",null,{"children":"prod"}]," cannot edit ",["$","code",null,{"children":"prod"}]," directly; their ",["$","$L1a",null,{"href":"/docs/promotion/","children":"promotion"}]," into it becomes a pending request that someone else must approve before anything changes."]}],"\n",["$","$L1b",null,{"as":"h2","id":"who-needs-approval","children":"Who needs approval"}],"\n",["$","p",null,{"children":[["$","code",null,{"children":"approval_envs"}]," is a list on a ",["$","$L1a",null,{"href":"/docs/users-and-roles/#permission-fields","children":"user"}],", for example ",["$","code",null,{"children":"[\"prod\"]"}]," (",["$","code",null,{"children":"[\"*\"]"}]," means every environment). It is inherited in two ways:"]}],"\n",["$","ul",null,{"children":["\n",["$","li",null,{"children":[["$","strong",null,{"children":"API keys"}]," minted by that user carry the same list, so a CI key cannot bypass the review its creator is subject to."]}],"\n",["$","li",null,{"children":[["$","strong",null,{"children":"Users created by that user"}]," must carry every approval environment of their creator (or ",["$","code",null,{"children":"*"}],"), so delegation cannot shed the requirement."]}],"\n"]}],"\n",["$","p",null,{"children":["For a user with ",["$","code",null,{"children":"prod"}]," in the list:"]}],"\n",["$","div",null,{"className":"relative overflow-auto prose-no-margin my-6","tabIndex":0,"children":["$","table",null,{"children":[["$","thead",null,{"children":["$","tr",null,{"children":[["$","th",null,{"children":"Action"}],["$","th",null,{"children":"Result"}]]}]}],["$","tbody",null,{"children":[["$","tr",null,{"children":[["$","td",null,{"children":[["$","code",null,{"children":"PUT"}]," a config in ",["$","code",null,{"children":"prod"}]]}],["$","td",null,{"children":["$","code",null,{"children":"403 'prod' requires approval: change it through promote instead"}]}]]}],["$","tr",null,{"children":[["$","td",null,{"children":"Delete a flag"}],["$","td",null,{"children":[["$","code",null,{"children":"403 deleting a flag bypasses approvals; ask someone without approval requirements"}]," (any non-empty list blocks it, as deletion affects every environment)"]}]]}],["$","tr",null,{"children":[["$","td",null,{"children":["Promote into ",["$","code",null,{"children":"prod"}]]}],["$","td",null,{"children":"Creates a pending approval request"}]]}],["$","tr",null,{"children":[["$","td",null,{"children":"Everything else (other environments, creating flags, reading)"}],["$","td",null,{"children":"Unchanged"}]]}]]}]]}]}],"\n",["$","$L1b",null,{"as":"h2","id":"the-request","children":"The request"}],"\n",["$","p",null,{"children":["Promoting into a gated environment stores a snapshot: for each changed flag, the source config at that moment and the version the target config had (",["$","code",null,{"children":"0"}]," if it did not exist). The response to the promote call returns ",["$","code",null,{"children":"pending_approval"}]," with the request id. Nothing is applied yet."]}],"\n",["$","p",null,{"children":["Requests can be listed (",["$","code",null,{"children":"GET /v1/approvals?status=&namespace="}],", newest first, at most 200) and read (",["$","code",null,{"children":"GET /v1/approvals/{id}"}],") by anyone who can read the namespace and the target environment. Status is ",["$","code",null,{"children":"pending"}],", ",["$","code",null,{"children":"approved"}],", ",["$","code",null,{"children":"rejected"}]," or ",["$","code",null,{"children":"cancelled"}],"."]}],"\n",["$","$L1b",null,{"as":"h2","id":"deciding","children":"Deciding"}],"\n","$L1c","\n","$L1d","\n","$L1e","\n","$L1f","\n","$L20","\n","$L21","\n","$L22","\n","$L23","\n","$L24"]}]]}],["$L25","$L26","$L27","$L28"],"$L29"]}],"p":"$@2a","v":null,"s":"$e"}}]]
+2:[["children",{"s":{"n":"slug","t":"oc","k":"approvals","s":[]},"h":64,"d":{"r":["$","$3","c",{"children":[null,["$","$La",null,{"parallelRouterKey":"children","template":["$","$Lb",null,{}]}]]}],"p":"$@c","v":"$d","s":"$e"},"c":"$Qf"}]]
+1:[["children",{"s":"docs","h":32,"c":"$Q2"}]]
+0:{"t":{"t":{"s":"","h":80,"c":"$Q1"},"h":{"r":["$","$3","h",{"children":[null,["$","$L2c",null,{"children":[["$","meta","0",{"charSet":"utf-8"}],["$","meta","1",{"name":"viewport","content":"width=device-width, initial-scale=1"}]]}],["$","$L2e",null,{"children":[["$","div",null,{"hidden":true,"children":["$","$2f",null,{"name":"Next.Metadata","children":[["$","title","0",{"children":"Approvals | abacus"}],["$","meta","1",{"name":"description","content":"How promotions into protected environments are held for another user, who may decide, and why a request can go stale."}]]}]}],null]}],["$","meta",null,{"name":"next-size-adjust","content":""}]]}],"p":"$@30","v":null,"s":"$e"}},"u":"$@31","b":"73-3kvvB_NnMKXa7M7vIR"}
+32:I[97367,["$4","$5","$6","$7","$8","$9"],"OutletBoundary"]
+1c:["$","p",null,{"children":[["$","code",null,{"children":"POST /v1/approvals/{id}/approve"}]," and ",["$","code",null,{"children":"/reject"}]," (optional body ",["$","code",null,{"children":"{\"note\": \"...\"}"}],"). The decider must:"]}]
+1d:["$","ol",null,{"children":["\n",["$","li",null,{"children":["be a logged-in ",["$","strong",null,{"children":"user"}],", not an ",["$","$L1a",null,{"href":"/docs/api-keys/","children":"API key"}],";"]}],"\n",["$","li",null,{"children":["have ",["$","code",null,{"children":"write"}]," on the namespace and the target environment, ",["$","strong",null,{"children":"without"}]," being subject to approval for that environment;"]}],"\n",["$","li",null,{"children":"be able to read the source environment;"}],"\n",["$","li",null,{"children":"not be the requester (for a request made by a key, not the user who minted it)."}],"\n"]}]
+1e:["$","p",null,{"children":["Violations return ",["$","code",null,{"children":"403 you cannot decide promotions into this environment"}]," or ",["$","code",null,{"children":"403 you cannot decide your own request"}],". A request that is no longer pending returns ",["$","code",null,{"children":"409 request is already approved"}]," (or the current status)."]}]
+1f:["$","p",null,{"children":["On approval, every change in the request is applied in one transaction and the request becomes ",["$","code",null,{"children":"approved"}],"; the audit log records it as ",["$","code",null,{"children":"config.promote:<from>:approval <id>"}]," followed by ",["$","code",null,{"children":"approval.approve"}],"."]}]
+20:["$","$L1b",null,{"as":"h2","id":"stale-requests","children":"Stale requests"}]
+21:["$","p",null,{"children":["The snapshot remembers the target version it was based on. If the target config changed in the meantime, approving fails with ",["$","code",null,{"children":"409"}]," and a message like ",["$","code",null,{"children":"version mismatch: current version is 2 ('checkout' changed since the request; request the promotion again)"}],". Nothing is applied (all or nothing). Cancel the old request and promote again, so the reviewer always sees what will actually be applied."]}]
+22:["$","$L1b",null,{"as":"h2","id":"cancelling","children":"Cancelling"}]
+23:["$","p",null,{"children":[["$","code",null,{"children":"POST /v1/approvals/{id}/cancel"}]," withdraws a pending request. The requester (or, for a key, the user who minted it) and any admin may do it."]}]
+24:["$","p",null,{"children":["All steps are written to the ",["$","$L1a",null,{"href":"/docs/audit-log/","children":"audit log"}],": ",["$","code",null,{"children":"approval.request"}],", ",["$","code",null,{"children":"approval.approve"}],", ",["$","code",null,{"children":"approval.reject"}]," and ",["$","code",null,{"children":"approval.cancel"}],". There are no notifications and no multi-approver rules, see ",["$","$L1a",null,{"href":"/docs/limitations/","children":"limitations"}],"."]}]
+25:["$","script","script-0",{"src":"/abacus/0.1/_next/static/chunks/15w-souodf6ih.js","async":true}]
+26:["$","script","script-1",{"src":"/abacus/0.1/_next/static/chunks/3s7zkhk8pyjg2.js","async":true}]
+27:["$","script","script-2",{"src":"/abacus/0.1/_next/static/chunks/40gbu9qnpwc-v.js","async":true}]
+28:["$","script","script-3",{"src":"/abacus/0.1/_next/static/chunks/166fcs9xjlhud.js","async":true}]
+29:["$","$L32",null,{"children":["$","$2f",null,{"name":"Next.MetadataOutlet","children":"$@33"}]}]
+31:true
+e:300
+33:null
+e:C
+c:"$undefined"
+30:"$undefined"
+2a:"$undefined"

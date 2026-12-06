@@ -1,0 +1,68 @@
+3:"$Sreact.fragment"
+4:"/abacus/0.1.0/_next/static/chunks/2uadnodmnslhw.js"
+5:"/abacus/0.1.0/_next/static/chunks/0dnk0o1y3qmvu.js"
+6:"/abacus/0.1.0/_next/static/chunks/1yff8alamo4nq.js"
+7:"/abacus/0.1.0/_next/static/chunks/0ihk_tl919y13.js"
+8:"/abacus/0.1.0/_next/static/chunks/2r6xx-07elvx1.js"
+9:"/abacus/0.1.0/_next/static/chunks/2ao7jbxi8u1q2.js"
+a:I[39756,["$4","$5","$6","$7","$8","$9"],"default"]
+b:I[37457,["$4","$5","$6","$7","$8","$9"],"default"]
+10:"/abacus/0.1.0/_next/static/chunks/3bgiacqk-eqia.js"
+11:"/abacus/0.1.0/_next/static/chunks/1swdzf04-kbm-.js"
+12:"/abacus/0.1.0/_next/static/chunks/15w-souodf6ih.js"
+13:"/abacus/0.1.0/_next/static/chunks/3s7zkhk8pyjg2.js"
+14:"/abacus/0.1.0/_next/static/chunks/40gbu9qnpwc-v.js"
+15:"/abacus/0.1.0/_next/static/chunks/166fcs9xjlhud.js"
+16:I[46830,["$4","$5","$6","$7","$8","$9","$10","$11","$12","$13","$14","$15"],"DocsPage"]
+17:I[46830,["$4","$5","$6","$7","$8","$9","$10","$11","$12","$13","$14","$15"],"DocsTitle"]
+18:I[46830,["$4","$5","$6","$7","$8","$9","$10","$11","$12","$13","$14","$15"],"DocsDescription"]
+19:I[46830,["$4","$5","$6","$7","$8","$9","$10","$11","$12","$13","$14","$15"],"DocsBody"]
+1a:I[44324,["$4","$5","$6","$7","$8","$9","$10","$11","$12","$13","$14","$15"],"CodeBlock"]
+1b:I[44324,["$4","$5","$6","$7","$8","$9","$10","$11","$12","$13","$14","$15"],"Pre"]
+36:"ViewportBoundary"
+37:I[97367,["$4","$5","$6","$7","$8","$9"],"$36"]
+38:"MetadataBoundary"
+39:I[97367,["$4","$5","$6","$7","$8","$9"],"$38"]
+3a:"$Sreact.suspense"
+d:X
+d:C
+e:X
+f:[["children",{"s":"__PAGE__","h":160,"d":{"r":["$","$3","c",{"children":[["$","$L16",null,{"toc":[{"depth":2,"url":"#behaviour","title":"Behaviour"},{"depth":2,"url":"#fields","title":"Fields"},{"depth":2,"url":"#interactions","title":"Interactions"}],"children":[["$","$L17",null,{"children":"Scheduled strategy"}],["$","$L18",null,{"children":"Serve one variant and switch it at timestamps, with no subject id needed."}],["$","$L19",null,{"children":[["$","p",null,{"children":["The scheduled strategy serves a single variant that changes at the times you list. It is the tool for timed on/off windows such as \"false at midnight, true again tomorrow morning\". It needs neither ",["$","code",null,{"children":"subject_id"}]," nor ",["$","code",null,{"children":"attempt"}],", so everyone gets the same answer at any moment. The reason is ",["$","code",null,{"children":"scheduled"}],"."]}],"\n",["$","$L1a",null,{"className":"shiki shiki-themes github-light github-dark","style":{"--shiki-light":"#24292e","--shiki-dark":"#e1e4e8","--shiki-light-bg":"#fff","--shiki-dark-bg":"#24292e"},"tabIndex":"0","icon":"<svg viewBox=\"0 0 24 24\"><path d=\"M 6,1 C 4.354992,1 3,2.354992 3,4 v 16 c 0,1.645008 1.354992,3 3,3 h 12 c 1.645008,0 3,-1.354992 3,-3 V 8 7 A 1.0001,1.0001 0 0 0 20.707031,6.2929687 l -5,-5 A 1.0001,1.0001 0 0 0 15,1 h -1 z m 0,2 h 7 v 3 c 0,1.645008 1.354992,3 3,3 h 3 v 11 c 0,0.564129 -0.435871,1 -1,1 H 6 C 5.4358712,21 5,20.564129 5,20 V 4 C 5,3.4358712 5.4358712,3 6,3 Z M 15,3.4140625 18.585937,7 H 16 C 15.435871,7 15,6.5641288 15,6 Z\" fill=\"currentColor\" /></svg>","children":["$","$L1b",null,{"children":["$","code",null,{"children":[["$","span",null,{"className":"line","children":["$","span",null,{"style":{"--shiki-light":"#24292E","--shiki-dark":"#E1E4E8"},"children":"{"}]}],"\n",["$","span",null,{"className":"line","children":[["$","span",null,{"style":{"--shiki-light":"#005CC5","--shiki-dark":"#79B8FF"},"children":"  \"strategy\""}],["$","span",null,{"style":{"--shiki-light":"#24292E","--shiki-dark":"#E1E4E8"},"children":": {"}]]}],"\n",["$","span",null,{"className":"line","children":[["$","span",null,{"style":{"--shiki-light":"#005CC5","--shiki-dark":"#79B8FF"},"children":"    \"type\""}],["$","span",null,{"style":{"--shiki-light":"#24292E","--shiki-dark":"#E1E4E8"},"children":": "}],["$","span",null,{"style":{"--shiki-light":"#032F62","--shiki-dark":"#9ECBFF"},"children":"\"scheduled\""}],["$","span",null,{"style":{"--shiki-light":"#24292E","--shiki-dark":"#E1E4E8"},"children":","}]]}],"\n",["$","span",null,{"className":"line","children":[["$","span",null,{"style":{"--shiki-light":"#005CC5","--shiki-dark":"#79B8FF"},"children":"    \"default\""}],["$","span",null,{"style":{"--shiki-light":"#24292E","--shiki-dark":"#E1E4E8"},"children":": "}],["$","span",null,{"style":{"--shiki-light":"#032F62","--shiki-dark":"#9ECBFF"},"children":"\"true\""}],["$","span",null,{"style":{"--shiki-light":"#24292E","--shiki-dark":"#E1E4E8"},"children":","}]]}],"\n",["$","span",null,{"className":"line","children":[["$","span",null,{"style":{"--shiki-light":"#005CC5","--shiki-dark":"#79B8FF"},"children":"    \"changes\""}],["$","span",null,{"style":{"--shiki-light":"#24292E","--shiki-dark":"#E1E4E8"},"children":": ["}]]}],"\n",["$","span",null,{"className":"line","children":[["$","span",null,{"style":{"--shiki-light":"#24292E","--shiki-dark":"#E1E4E8"},"children":"      { "}],["$","span",null,{"style":{"--shiki-light":"#005CC5","--shiki-dark":"#79B8FF"},"children":"\"at\""}],["$","span",null,{"style":{"--shiki-light":"#24292E","--shiki-dark":"#E1E4E8"},"children":": "}],["$","span",null,{"style":{"--shiki-light":"#032F62","--shiki-dark":"#9ECBFF"},"children":"\"2026-12-04T00:00:00Z\""}],["$","span",null,{"style":{"--shiki-light":"#24292E","--shiki-dark":"#E1E4E8"},"children":", "}],["$","span",null,{"style":{"--shiki-light":"#005CC5","--shiki-dark":"#79B8FF"},"children":"\"variant\""}],["$","span",null,{"style":{"--shiki-light":"#24292E","--shiki-dark":"#E1E4E8"},"children":": "}],["$","span",null,{"style":{"--shiki-light":"#032F62","--shiki-dark":"#9ECBFF"},"children":"\"false\""}],["$","span",null,{"style":{"--shiki-light":"#24292E","--shiki-dark":"#E1E4E8"},"children":" },"}]]}],"\n",["$","span",null,{"className":"line","children":[["$","span",null,{"style":{"--shiki-light":"#24292E","--shiki-dark":"#E1E4E8"},"children":"      { "}],"$L1c","$L1d","$L1e","$L1f","$L20","$L21","$L22","$L23"]}],"\n","$L24","\n","$L25","\n","$L26"]}]}]}],"\n","$L27","\n","$L28","\n","$L29","\n","$L2a","\n","$L2b","\n","$L2c","\n","$L2d","\n","$L2e","\n","$L2f"]}]]}],["$L30","$L31","$L32","$L33"],"$L34"]}],"p":"$@35","v":null,"s":"$e"}}]]
+2:[["children",{"s":{"n":"slug","t":"oc","k":"strategies/scheduled","s":[]},"h":64,"d":{"r":["$","$3","c",{"children":[null,["$","$La",null,{"parallelRouterKey":"children","template":["$","$Lb",null,{}]}]]}],"p":"$@c","v":"$d","s":"$e"},"c":"$Qf"}]]
+1:[["children",{"s":"docs","h":32,"c":"$Q2"}]]
+0:{"t":{"t":{"s":"","h":80,"c":"$Q1"},"h":{"r":["$","$3","h",{"children":[null,["$","$L37",null,{"children":[["$","meta","0",{"charSet":"utf-8"}],["$","meta","1",{"name":"viewport","content":"width=device-width, initial-scale=1"}]]}],["$","$L39",null,{"children":[["$","div",null,{"hidden":true,"children":["$","$3a",null,{"name":"Next.Metadata","children":[["$","title","0",{"children":"Scheduled strategy | abacus"}],["$","meta","1",{"name":"description","content":"Serve one variant and switch it at timestamps, with no subject id needed."}]]}]}],null]}],["$","meta",null,{"name":"next-size-adjust","content":""}]]}],"p":"$@3b","v":null,"s":"$e"}},"u":"$@3c","b":"aLIIzKUqO4Q0fpbF6Dhb0"}
+3d:I[94157,["$4","$5","$6","$7","$8","$9","$10","$11","$12","$13","$14","$15"],"Heading"]
+3e:I[47873,["$4","$5","$6","$7","$8","$9","$10","$11","$12","$13","$14","$15"],"default"]
+3f:I[97367,["$4","$5","$6","$7","$8","$9"],"OutletBoundary"]
+1c:["$","span",null,{"style":{"--shiki-light":"#005CC5","--shiki-dark":"#79B8FF"},"children":"\"at\""}]
+1d:["$","span",null,{"style":{"--shiki-light":"#24292E","--shiki-dark":"#E1E4E8"},"children":": "}]
+1e:["$","span",null,{"style":{"--shiki-light":"#032F62","--shiki-dark":"#9ECBFF"},"children":"\"2026-12-04T08:00:00Z\""}]
+1f:["$","span",null,{"style":{"--shiki-light":"#24292E","--shiki-dark":"#E1E4E8"},"children":", "}]
+20:["$","span",null,{"style":{"--shiki-light":"#005CC5","--shiki-dark":"#79B8FF"},"children":"\"variant\""}]
+21:["$","span",null,{"style":{"--shiki-light":"#24292E","--shiki-dark":"#E1E4E8"},"children":": "}]
+22:["$","span",null,{"style":{"--shiki-light":"#032F62","--shiki-dark":"#9ECBFF"},"children":"\"true\""}]
+23:["$","span",null,{"style":{"--shiki-light":"#24292E","--shiki-dark":"#E1E4E8"},"children":" }"}]
+24:["$","span",null,{"className":"line","children":["$","span",null,{"style":{"--shiki-light":"#24292E","--shiki-dark":"#E1E4E8"},"children":"    ]"}]}]
+25:["$","span",null,{"className":"line","children":["$","span",null,{"style":{"--shiki-light":"#24292E","--shiki-dark":"#E1E4E8"},"children":"  }"}]}]
+26:["$","span",null,{"className":"line","children":["$","span",null,{"style":{"--shiki-light":"#24292E","--shiki-dark":"#E1E4E8"},"children":"}"}]}]
+27:["$","$L3d",null,{"as":"h2","id":"behaviour","children":"Behaviour"}]
+28:["$","ul",null,{"children":["\n",["$","li",null,{"children":["Before the first change, ",["$","code",null,{"children":"default"}]," is served."]}],"\n",["$","li",null,{"children":["From each ",["$","code",null,{"children":"at"}]," time onwards, that change's ",["$","code",null,{"children":"variant"}]," is served, until the next change."]}],"\n",["$","li",null,{"children":"After the last change, its variant stays."}],"\n"]}]
+29:["$","p",null,{"children":["The server compares each ",["$","code",null,{"children":"at"}]," with its own clock on every request."]}]
+2a:["$","$L3d",null,{"as":"h2","id":"fields","children":"Fields"}]
+2b:["$","div",null,{"className":"relative overflow-auto prose-no-margin my-6","tabIndex":0,"children":["$","table",null,{"children":[["$","thead",null,{"children":["$","tr",null,{"children":[["$","th",null,{"children":"Field"}],["$","th",null,{"children":"Rules"}]]}]}],["$","tbody",null,{"children":[["$","tr",null,{"children":[["$","td",null,{"children":["$","code",null,{"children":"default"}]}],["$","td",null,{"children":"A known variant key."}]]}],["$","tr",null,{"children":[["$","td",null,{"children":["$","code",null,{"children":"changes"}]}],["$","td",null,{"children":["May be empty (then it behaves like ",["$","$L3e",null,{"href":"/docs/strategies/static/","children":"static"}],"). ",["$","code",null,{"children":"at"}]," is an RFC 3339 timestamp, strictly ascending; ",["$","code",null,{"children":"variant"}]," must exist on the flag."]}]]}]]}]]}]}]
+2c:["$","p",null,{"children":["It works on any flag, not only booleans, but it switches everyone at once. To move a percentage of users gradually, use ",["$","$L3e",null,{"href":"/docs/strategies/phased/","children":"phased"}],"."]}]
+2d:["$","$L3d",null,{"as":"h2","id":"interactions","children":"Interactions"}]
+2e:["$","ul",null,{"children":["\n",["$","li",null,{"children":["The ",["$","$L3e",null,{"href":"/docs/flags/#enabled-and-the-kill-switch","children":"kill switch"}]," and ",["$","$L3e",null,{"href":"/docs/flags/#overrides","children":"overrides"}]," are checked first and win over the schedule."]}],"\n",["$","li",null,{"children":[["$","$L3e",null,{"href":"/docs/promotion/","children":"Promotion"}]," copies the absolute timestamps."]}],"\n",["$","li",null,{"children":"Times in the past are valid: the latest change whose time has passed is the one in effect."}],"\n"]}]
+2f:["$","p",null,{"children":["For a window that repeats every day, use ",["$","$L3e",null,{"href":"/docs/strategies/window/","children":"window"}],". More examples are in ",["$","$L3e",null,{"href":"/docs/recipes/#scheduled-off-and-on","children":"recipes"}],". See also the ",["$","$L3e",null,{"href":"/docs/strategies/","children":"strategies overview"}],"."]}]
+30:["$","script","script-0",{"src":"/abacus/0.1.0/_next/static/chunks/15w-souodf6ih.js","async":true}]
+31:["$","script","script-1",{"src":"/abacus/0.1.0/_next/static/chunks/3s7zkhk8pyjg2.js","async":true}]
+32:["$","script","script-2",{"src":"/abacus/0.1.0/_next/static/chunks/40gbu9qnpwc-v.js","async":true}]
+33:["$","script","script-3",{"src":"/abacus/0.1.0/_next/static/chunks/166fcs9xjlhud.js","async":true}]
+34:["$","$L3f",null,{"children":["$","$3a",null,{"name":"Next.MetadataOutlet","children":"$@40"}]}]
+3c:true
+e:300
+40:null
+e:C
+c:"$undefined"
+3b:"$undefined"
+35:"$undefined"

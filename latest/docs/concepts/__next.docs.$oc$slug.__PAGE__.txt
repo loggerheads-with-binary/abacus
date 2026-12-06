@@ -1,0 +1,60 @@
+3:"$Sreact.fragment"
+4:"/abacus/latest/_next/static/chunks/1c9fqamko_nkr.js"
+5:"/abacus/latest/_next/static/chunks/0dnk0o1y3qmvu.js"
+6:"/abacus/latest/_next/static/chunks/1yff8alamo4nq.js"
+7:"/abacus/latest/_next/static/chunks/0ihk_tl919y13.js"
+8:"/abacus/latest/_next/static/chunks/2r6xx-07elvx1.js"
+9:"/abacus/latest/_next/static/chunks/2c58mvw9smn5w.js"
+a:I[39756,["$4","$5","$6","$7","$8","$9"],"default"]
+b:I[37457,["$4","$5","$6","$7","$8","$9"],"default"]
+10:"/abacus/latest/_next/static/chunks/3bgiacqk-eqia.js"
+11:"/abacus/latest/_next/static/chunks/1swdzf04-kbm-.js"
+12:"/abacus/latest/_next/static/chunks/15w-souodf6ih.js"
+13:"/abacus/latest/_next/static/chunks/3s7zkhk8pyjg2.js"
+14:"/abacus/latest/_next/static/chunks/40gbu9qnpwc-v.js"
+15:"/abacus/latest/_next/static/chunks/166fcs9xjlhud.js"
+16:I[46830,["$4","$5","$6","$7","$8","$9","$10","$11","$12","$13","$14","$15"],"DocsPage"]
+17:I[46830,["$4","$5","$6","$7","$8","$9","$10","$11","$12","$13","$14","$15"],"DocsTitle"]
+18:I[46830,["$4","$5","$6","$7","$8","$9","$10","$11","$12","$13","$14","$15"],"DocsDescription"]
+19:I[46830,["$4","$5","$6","$7","$8","$9","$10","$11","$12","$13","$14","$15"],"DocsBody"]
+1a:I[94157,["$4","$5","$6","$7","$8","$9","$10","$11","$12","$13","$14","$15"],"Heading"]
+1b:I[47873,["$4","$5","$6","$7","$8","$9","$10","$11","$12","$13","$14","$15"],"default"]
+30:"ViewportBoundary"
+31:I[97367,["$4","$5","$6","$7","$8","$9"],"$30"]
+32:"MetadataBoundary"
+33:I[97367,["$4","$5","$6","$7","$8","$9"],"$32"]
+34:"$Sreact.suspense"
+d:X
+d:C
+e:X
+f:[["children",{"s":"__PAGE__","h":160,"d":{"r":["$","$3","c",{"children":[["$","$L16",null,{"toc":[{"depth":2,"url":"#namespaces","title":"Namespaces"},{"depth":2,"url":"#environments","title":"Environments"},{"depth":2,"url":"#flags-and-variants","title":"Flags and variants"},{"depth":2,"url":"#environment-configs","title":"Environment configs"},{"depth":2,"url":"#identifiers","title":"Identifiers"},{"depth":2,"url":"#who-calls-what","title":"Who calls what"}],"children":[["$","$L17",null,{"children":"Core concepts"}],["$","$L18",null,{"children":"Namespaces, environments, flags, variants, environment configs and the identifiers you send on evaluation."}],["$","$L19",null,{"children":[["$","p",null,{"children":"abacus has a small model: a flag lives in a namespace, has variants, and carries one independent config per environment. This page defines each piece and points to the page that goes deeper."}],"\n",["$","$L1a",null,{"as":"h2","id":"namespaces","children":"Namespaces"}],"\n",["$","p",null,{"children":["A namespace groups flags, for example one per product or team. Flag keys are unique within a namespace, not globally. The namespace ",["$","code",null,{"children":"default"}]," is created by ",["$","code",null,{"children":"init.sql"}],"; ",["$","$L1b",null,{"href":"/docs/users-and-roles/","children":"admins"}]," create more. ",["$","$L1b",null,{"href":"/docs/users-and-roles/","children":"Users"}]," and ",["$","$L1b",null,{"href":"/docs/api-keys/","children":"API keys"}]," are scoped to a list of namespaces (or ",["$","code",null,{"children":"*"}]," for all). Evaluation falls back to ",["$","code",null,{"children":"default"}]," when you omit ",["$","code",null,{"children":"namespace"}],"."]}],"\n",["$","p",null,{"children":["Names (namespaces, environments, flag keys and usernames) are 1 to 64 characters from ",["$","code",null,{"children":"a-z"}],", ",["$","code",null,{"children":"0-9"}],", ",["$","code",null,{"children":"-"}],", ",["$","code",null,{"children":"_"}]," and ",["$","code",null,{"children":"."}],"."]}],"\n",["$","$L1a",null,{"as":"h2","id":"environments","children":"Environments"}],"\n",["$","p",null,{"children":["An environment is a deployment stage such as ",["$","code",null,{"children":"dev"}],", ",["$","code",null,{"children":"uat"}]," or ",["$","code",null,{"children":"prod"}],". The set is global, created by an admin, and none exist after installation. A flag's behaviour is configured separately in each one, and permissions can be limited per environment. Configs move between environments by ",["$","$L1b",null,{"href":"/docs/promotion/","children":"promotion"}],"."]}],"\n",["$","$L1a",null,{"as":"h2","id":"flags-and-variants","children":"Flags and variants"}],"\n",["$","p",null,{"children":["A ",["$","$L1b",null,{"href":"/docs/flags/","children":"flag"}]," has a key, a kind and a list of variants. Each variant has a ",["$","code",null,{"children":"key"}]," (what strategies refer to) and a JSON ",["$","code",null,{"children":"value"}]," (what callers receive)."]}],"\n",["$","ul",null,{"children":["\n",["$","li",null,{"children":[["$","code",null,{"children":"boolean"}]," flags always have the variants ",["$","code",null,{"children":"true"}]," (value ",["$","code",null,{"children":"true"}],") and ",["$","code",null,{"children":"false"}]," (value ",["$","code",null,{"children":"false"}],")."]}],"\n",["$","li",null,{"children":[["$","code",null,{"children":"multivariate"}]," flags have two or more variants you define, with arbitrary JSON values."]}],"\n"]}],"\n",["$","p",null,{"children":["A flag's variants cannot be edited after creation in this version, see ",["$","$L1b",null,{"href":"/docs/limitations/","children":"limitations"}],"."]}],"\n",["$","$L1a",null,{"as":"h2","id":"environment-configs","children":"Environment configs"}],"\n",["$","p",null,{"children":["An environment config is what a flag does in one environment. It is the unit that is edited, versioned and ",["$","$L1b",null,{"href":"/docs/promotion/","children":"promoted"}],":"]}],"\n",["$","div",null,{"className":"relative overflow-auto prose-no-margin my-6","tabIndex":0,"children":["$","table",null,{"children":[["$","thead",null,{"children":["$","tr",null,{"children":[["$","th",null,{"children":"Field"}],["$","th",null,{"children":"Meaning"}]]}]}],["$","tbody",null,{"children":[["$","tr",null,{"children":["$L1c","$L1d"]}],"$L1e","$L1f","$L20","$L21","$L22"]}]]}]}],"\n","$L23","\n","$L24","\n","$L25","\n","$L26","\n","$L27","\n","$L28","\n","$L29"]}]]}],["$L2a","$L2b","$L2c","$L2d"],"$L2e"]}],"p":"$@2f","v":null,"s":"$e"}}]]
+2:[["children",{"s":{"n":"slug","t":"oc","k":"concepts","s":[]},"h":64,"d":{"r":["$","$3","c",{"children":[null,["$","$La",null,{"parallelRouterKey":"children","template":["$","$Lb",null,{}]}]]}],"p":"$@c","v":"$d","s":"$e"},"c":"$Qf"}]]
+1:[["children",{"s":"docs","h":32,"c":"$Q2"}]]
+0:{"t":{"t":{"s":"","h":80,"c":"$Q1"},"h":{"r":["$","$3","h",{"children":[null,["$","$L31",null,{"children":[["$","meta","0",{"charSet":"utf-8"}],["$","meta","1",{"name":"viewport","content":"width=device-width, initial-scale=1"}]]}],["$","$L33",null,{"children":[["$","div",null,{"hidden":true,"children":["$","$34",null,{"name":"Next.Metadata","children":[["$","title","0",{"children":"Core concepts | abacus"}],["$","meta","1",{"name":"description","content":"Namespaces, environments, flags, variants, environment configs and the identifiers you send on evaluation."}]]}]}],null]}],["$","meta",null,{"name":"next-size-adjust","content":""}]]}],"p":"$@35","v":null,"s":"$e"}},"u":"$@36","b":"07WLtskbEtIGTLnTz6bTV"}
+37:I[97367,["$4","$5","$6","$7","$8","$9"],"OutletBoundary"]
+1c:["$","td",null,{"children":["$","code",null,{"children":"enabled"}]}]
+1d:["$","td",null,{"children":["Kill switch. ",["$","code",null,{"children":"false"}]," serves ",["$","code",null,{"children":"off_variant"}]," whatever the strategy says. Defaults to ",["$","code",null,{"children":"true"}],"."]}]
+1e:["$","tr",null,{"children":[["$","td",null,{"children":["$","code",null,{"children":"off_variant"}]}],["$","td",null,{"children":["Served when disabled or before a ",["$","$L1b",null,{"href":"/docs/strategies/phased/","children":"phased"}]," rollout starts. Defaults to ",["$","code",null,{"children":"false"}]," on boolean flags; required on multivariate flags."]}]]}]
+1f:["$","tr",null,{"children":[["$","td",null,{"children":["$","code",null,{"children":"salt"}]}],["$","td",null,{"children":["Input to the ",["$","$L1b",null,{"href":"/docs/bucketing/","children":"hash"}],". Defaults to ",["$","code",null,{"children":"<namespace>/<flag>"}],"."]}]]}]
+20:["$","tr",null,{"children":[["$","td",null,{"children":["$","code",null,{"children":"strategy"}]}],["$","td",null,{"children":["One of the ",["$","$L1b",null,{"href":"/docs/strategies/","children":"five strategies"}],"."]}]]}]
+21:["$","tr",null,{"children":[["$","td",null,{"children":["$","code",null,{"children":"overrides"}]}],["$","td",null,{"children":[["$","code",null,{"children":"subject_id"}]," to variant, checked before the strategy."]}]]}]
+22:["$","tr",null,{"children":[["$","td",null,{"children":["$","code",null,{"children":"rules"}]}],["$","td",null,{"children":[["$","$L1b",null,{"href":"/docs/targeting/","children":"Targeting rules"}]," by country, region and plan, checked after overrides and before the strategy."]}]]}]
+23:["$","p",null,{"children":["Every successful write bumps an integer ",["$","strong",null,{"children":"version"}],", starting at 1. Writers can pass ",["$","code",null,{"children":"if_version"}]," for optimistic concurrency, and evaluation responses include the version that produced them. Details are in ",["$","$L1b",null,{"href":"/docs/flags/#versions-and-if_version","children":"flags"}],"."]}]
+24:["$","$L1a",null,{"as":"h2","id":"identifiers","children":"Identifiers"}]
+25:["$","p",null,{"children":["Three optional fields on ",["$","$L1b",null,{"href":"/docs/evaluation/","children":"evaluation"}]," shape the result:"]}]
+26:["$","ul",null,{"children":["\n",["$","li",null,{"children":[["$","strong",null,{"children":["$","code",null,{"children":"subject_id"}]}],": who you are evaluating, such as a user, device or org id. It is the hash input for stickiness and rotation. Most strategies require it; ",["$","$L1b",null,{"href":"/docs/strategies/static/","children":"static"}],", ",["$","$L1b",null,{"href":"/docs/strategies/scheduled/","children":"scheduled"}]," and ",["$","code",null,{"children":"stickiness: random"}]," do not."]}],"\n",["$","li",null,{"children":[["$","strong",null,{"children":["$","code",null,{"children":"attempt"}]}],": a 1-based counter, required only by ",["$","$L1b",null,{"href":"/docs/strategies/rotation/","children":"rotation"}],"."]}],"\n",["$","li",null,{"children":[["$","strong",null,{"children":["$","code",null,{"children":"event_id"}]}],": an opaque correlation id. It is echoed in the response and written to the server log, and nothing else uses it."]}],"\n"]}]
+27:["$","$L1a",null,{"as":"h2","id":"who-calls-what","children":"Who calls what"}]
+28:["$","p",null,{"children":["Services use ",["$","$L1b",null,{"href":"/docs/api-keys/","children":"API keys"}]," (",["$","code",null,{"children":"abk_…"}],"); people use the dashboard with a session (",["$","code",null,{"children":"abs_…"}],") obtained by ",["$","$L1b",null,{"href":"/docs/authentication/","children":"logging in"}],". Both resolve to the same permission model, described in ",["$","$L1b",null,{"href":"/docs/users-and-roles/","children":"users and roles"}],"."]}]
+29:["$","p",null,{"children":["See the ",["$","$L1b",null,{"href":"/docs/glossary/","children":"glossary"}]," for one-line definitions of every term."]}]
+2a:["$","script","script-0",{"src":"/abacus/latest/_next/static/chunks/15w-souodf6ih.js","async":true}]
+2b:["$","script","script-1",{"src":"/abacus/latest/_next/static/chunks/3s7zkhk8pyjg2.js","async":true}]
+2c:["$","script","script-2",{"src":"/abacus/latest/_next/static/chunks/40gbu9qnpwc-v.js","async":true}]
+2d:["$","script","script-3",{"src":"/abacus/latest/_next/static/chunks/166fcs9xjlhud.js","async":true}]
+2e:["$","$L37",null,{"children":["$","$34",null,{"name":"Next.MetadataOutlet","children":"$@38"}]}]
+36:true
+e:300
+38:null
+e:C
+c:"$undefined"
+35:"$undefined"
+2f:"$undefined"
