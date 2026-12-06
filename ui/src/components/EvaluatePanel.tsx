@@ -34,9 +34,9 @@ export function EvaluatePanel({ flag, env, saved, unsaved }: { flag: Flag; env: 
       </Text>
       <Stack gap="sm">
         <Group align="flex-end" wrap="wrap">
-          <TextInput label="subject_id" w={200} value={subject} onChange={(e) => setSubject(e.currentTarget.value)} />
-          <NumberInput label="attempt" w={100} min={1} value={attempt} onChange={setAttempt} />
-          <TextInput label="event_id" w={180} value={eventId} onChange={(e) => setEventId(e.currentTarget.value)} />
+          <TextInput label="subject_id" placeholder="e.g. user-1042" w={200} value={subject} onChange={(e) => setSubject(e.currentTarget.value)} />
+          <NumberInput label="attempt" placeholder="1" w={100} min={1} value={attempt} onChange={setAttempt} />
+          <TextInput label="event_id" placeholder="e.g. checkout-8841" w={180} value={eventId} onChange={(e) => setEventId(e.currentTarget.value)} />
           <Button leftSection={<IconPlayerPlay size={16} />} disabled={!saved} loading={m.isPending} onClick={() => m.mutate()}>
             Evaluate
           </Button>

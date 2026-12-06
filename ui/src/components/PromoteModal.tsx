@@ -1,9 +1,10 @@
-import { Accordion, Alert, Badge, Button, Code, Group, Modal, MultiSelect, Select, SimpleGrid, Stack, Text, Textarea } from "@mantine/core";
+import { Accordion, Alert, Badge, Button, Group, Modal, MultiSelect, Select, Stack, Text, Textarea } from "@mantine/core";
 import { IconArrowRight, IconInfoCircle } from "@tabler/icons-react";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
 import { Link } from "react-router-dom";
 import { post } from "../api";
+import { JsonDiff } from "./JsonDiff";
 import { useEnvDetails, useEnvironments, useFlags } from "../hooks";
 import type { PromoteResult } from "../types";
 import { notifyError, notifyOk } from "../util";
@@ -44,6 +45,7 @@ export function PromoteModal({ ns, opened, onClose, fixedFlag }: Props) {
     mutationFn: () => post<PromoteResult>(`/v1/namespaces/${ns}/promote`, body(false)),
     onSuccess: (r) => {
       void qc.invalidateQueries({ queryKey: ["flag"] });
+      void qc.invalidateQueries({ queryKey: ["flags"] });
       void qc.invalidateQueries({ queryKey: ["approvals"] });
       if (r.pending_approval) {
         setPending(r.pending_approval);
@@ -77,6 +79,7 @@ export function PromoteModal({ ns, opened, onClose, fixedFlag }: Props) {
         <Group grow align="flex-end">
           <Select
             label="From"
+            placeholder="Source environment"
             data={envs.data ?? []}
             value={from}
             onChange={(v) => {
@@ -90,6 +93,7 @@ export function PromoteModal({ ns, opened, onClose, fixedFlag }: Props) {
           />
           <Select
             label="To"
+            placeholder="Target environment"
             data={(envs.data ?? []).filter((e) => e !== from && (!from || allowed(from, e)))}
             value={to}
             onChange={(v) => {
@@ -102,6 +106,7 @@ export function PromoteModal({ ns, opened, onClose, fixedFlag }: Props) {
           <MultiSelect
             label="Flags"
             description="Leave empty to promote every flag configured in the source environment."
+            placeholder="All flags"
             data={(flags.data ?? []).map((f) => f.key)}
             value={selected}
             searchable
@@ -140,20 +145,7 @@ export function PromoteModal({ ns, opened, onClose, fixedFlag }: Props) {
                       </Group>
                     </Accordion.Control>
                     <Accordion.Panel>
-                      <SimpleGrid cols={2}>
-                        <div>
-                          <Text size="xs" c="dimmed" mb={4}>
-                            Now in {to}
-                          </Text>
-                          <Code block>{r.before ? JSON.stringify(r.before, null, 2) : "(not configured)"}</Code>
-                        </div>
-                        <div>
-                          <Text size="xs" c="dimmed" mb={4}>
-                            After (from {from})
-                          </Text>
-                          <Code block>{JSON.stringify(r.after, null, 2)}</Code>
-                        </div>
-                      </SimpleGrid>
+                      <JsonDiff before={r.before} after={r.after} leftLabel={`Now in ${to}`} rightLabel={`After (from ${from})`} />
                     </Accordion.Panel>
                   </Accordion.Item>
                 ))}
@@ -164,7 +156,7 @@ export function PromoteModal({ ns, opened, onClose, fixedFlag }: Props) {
                 <Alert color="yellow" icon={<IconInfoCircle size={16} />}>
                   <b>{to}</b> needs {required} approval{required > 1 ? "s" : ""}, each from a different person. This creates a request; nothing is applied until it has them. You can approve your own request if you have permission.
                 </Alert>
-                <Textarea label="Reason" description="Why this change? Reviewers see it." required autosize minRows={2} maxLength={1000} value={reason} onChange={(e) => setReason(e.currentTarget.value)} />
+                <Textarea label="Reason" description="Reviewers see it." placeholder="Why this change?" required autosize minRows={2} maxLength={1000} value={reason} onChange={(e) => setReason(e.currentTarget.value)} />
               </>
             )}
             {pending ? (

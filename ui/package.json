@@ -9,12 +9,15 @@
     "preview": "vite preview"
   },
   "dependencies": {
+    "@fontsource-variable/fraunces": "^5.3.0",
+    "@fontsource-variable/inter": "^5.3.0",
     "@mantine/core": "^7.17.8",
     "@mantine/hooks": "^7.17.8",
     "@mantine/notifications": "^7.17.8",
     "@simplewebauthn/browser": "^14.0.0",
     "@tabler/icons-react": "^3.55.0",
     "@tanstack/react-query": "^5.108.4",
+    "json-diff-kit": "^1.0.35",
     "jszip": "^3.10.2",
     "react": "^18.3.1",
     "react-dom": "^18.3.1",

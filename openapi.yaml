@@ -386,10 +386,20 @@ paths:
       tags: [Flags]
       operationId: listFlags
       summary: List flags in a namespace
-      description: '**Access:** can read the namespace.'
+      description: '**Access:** can read the namespace (and `env`, when filtering by state).'
+      parameters:
+        - { name: env, in: query, required: false, schema: { type: string }, description: 'Environment to judge `state` by.' }
+        - { name: state, in: query, required: false, schema: { type: string, enum: [on, off, unset] }, description: 'Only flags that are enabled, disabled, or have no config in `env`. Needs `env`.' }
+        - { name: q, in: query, required: false, schema: { type: string }, description: 'Case-insensitive match on key, description and tags.' }
+        - { name: kind, in: query, required: false, schema: { type: string, enum: [boolean, multivariate] } }
+        - { name: tags, in: query, required: false, schema: { type: string }, description: 'Comma-separated tag names.' }
+        - { name: tag_mode, in: query, required: false, schema: { type: string, enum: [any, all], default: any }, description: 'Flags with any, or all, of `tags`.' }
+        - { name: sort, in: query, required: false, schema: { type: string, enum: [key, -key, created, -created, updated, -updated], default: key }, description: '`updated` is the last config change, in `env` when given, else in any environment.' }
+        - { $ref: '#/components/parameters/Page' }
+        - { $ref: '#/components/parameters/PerPage' }
       responses:
         '200':
-          description: Flag definitions (without environment configs; use the single-flag endpoint for those).
+          description: Flag definitions with a per-environment `states` summary (enabled and strategy type). Use the single-flag endpoint for full configs.
           content:
             application/json:
               schema: { type: array, items: { $ref: '#/components/schemas/Flag' } }
@@ -730,10 +740,13 @@ paths:
       operationId: listApprovals
       summary: List approval requests
       description: |
-        Newest first, at most 200 rows. Only requests whose namespace and **target** environment the caller can read are returned.
+        Newest first; without `per_page`, at most 200 rows. Only requests whose namespace and **target** environment the caller can read are returned.
       parameters:
         - { name: status, in: query, required: false, schema: { $ref: '#/components/schemas/ApprovalStatus' } }
         - { name: namespace, in: query, required: false, schema: { type: string } }
+        - { name: q, in: query, required: false, schema: { type: string }, description: 'Case-insensitive match on namespace, environments and requester.' }
+        - { $ref: '#/components/parameters/Page' }
+        - { $ref: '#/components/parameters/PerPage' }
       responses:
         '200':
           description: Requests.
@@ -931,7 +944,12 @@ paths:
         - { name: namespace, in: query, required: false, schema: { type: string }, description: Restrict to one namespace. Required for non-admins. }
         - { name: flag, in: query, required: false, schema: { type: string }, description: Only this flag's entries (with `namespace`). }
         - { name: env, in: query, required: false, schema: { type: string }, description: 'Only this environment, plus flag-wide entries that name none (create, delete).' }
-        - { name: limit, in: query, required: false, schema: { type: integer, minimum: 1, maximum: 1000, default: 100 }, description: Values outside 1–1000 are clamped. }
+        - { name: actor, in: query, required: false, schema: { type: string }, description: Only this actor's entries. }
+        - { name: q, in: query, required: false, schema: { type: string }, description: 'Case-insensitive match on action, actor, namespace, flag and environment.' }
+        - { name: sort, in: query, required: false, schema: { type: string, enum: [-id, id], default: -id } }
+        - { name: limit, in: query, required: false, schema: { type: integer, minimum: 1, maximum: 1000, default: 100 }, description: 'Older unpaged form (newest N as a bare array). Ignored when `per_page` is given.' }
+        - { $ref: '#/components/parameters/Page' }
+        - { $ref: '#/components/parameters/PerPage' }
       responses:
         '200':
           description: Entries.
@@ -1259,6 +1277,12 @@ paths:
       operationId: listUsers
       summary: List users
       description: Admins and anyone with `add_users` or `delete_users` see every user; everyone else sees only themselves. Sessions only.
+      parameters:
+        - { name: q, in: query, required: false, schema: { type: string }, description: 'Case-insensitive match on username, name and email.' }
+        - { name: role, in: query, required: false, schema: { type: string, enum: [user, admin, super_admin] } }
+        - { name: sort, in: query, required: false, schema: { type: string, enum: [username, -username, created, -created, last_login, -last_login], default: username } }
+        - { $ref: '#/components/parameters/Page' }
+        - { $ref: '#/components/parameters/PerPage' }
       responses:
         '200':
           description: Users ordered by username.
@@ -1403,7 +1427,14 @@ paths:
       tags: [API keys]
       operationId: listKeys
       summary: List API keys
-      description: Admins see every key; everyone else the keys they created. Tokens are never returned. Sessions only.
+      description: Admins see every key; everyone else the keys they created. Tokens are never returned. Sessions only. Filtering, sorting and paging happen on the server.
+      parameters:
+        - { name: kind, in: query, required: false, schema: { type: string, enum: [service, user, client, generator] }, description: Only keys of this type. }
+        - { name: status, in: query, required: false, schema: { type: string, enum: [active, expired, revoked, all], default: active }, description: 'Revoked wins over expired.' }
+        - { name: q, in: query, required: false, schema: { type: string }, description: 'Case-insensitive match on name, creator, namespaces and environments.' }
+        - { name: sort, in: query, required: false, schema: { type: string, enum: [created, -created, name, -name, expires, -expires], default: -created } }
+        - { $ref: '#/components/parameters/Page' }
+        - { $ref: '#/components/parameters/PerPage' }
       responses:
         '200':
           description: Keys, newest first.
@@ -1776,6 +1807,28 @@ paths:
         '403': { $ref: '#/components/responses/Forbidden' }
         '404': { description: No such flag. }
 
+  /v1/namespaces/{ns}/flags/{key}/icon:
+    put:
+      tags: [Flags]
+      operationId: setFlagIcon
+      summary: Set a flag's icon
+      description: '**Access:** `write` on the namespace. `icon` is a Tabler icon name (1-32 chars of a-z 0-9 -); `null` restores the default for the flag kind. Also accepted as `icon` when creating a flag.'
+      parameters:
+        - { name: ns, in: path, required: true, schema: { type: string } }
+        - { name: key, in: path, required: true, schema: { type: string } }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { type: object, required: [icon], properties: { icon: { type: string, nullable: true } } }
+            example: { icon: rocket }
+      responses:
+        '200': { description: The stored icon. }
+        '400': { description: Invalid icon name. }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { description: No such flag. }
+
   /v1/schemas:
     get:
       tags: [System]
@@ -1870,6 +1923,21 @@ paths:
             schema: { type: object, required: [keep_days], properties: { keep_days: { type: integer, minimum: 0, maximum: 3650 } } }
       responses:
         '200': { description: 'Counts: `{ deleted, kept_since }`.' }
+  /v1/system/audit-log/truncate:
+    post:
+      tags: [System]
+      operationId: truncateAuditLog
+      summary: Delete old audit-log entries
+      description: '**Access:** super admin only. Keeps the last `keep_days` days; `keep_days` must be 7 to 3650, so the last 7 days are never deleted. Cannot be undone.'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { type: object, required: [keep_days], properties: { keep_days: { type: integer, minimum: 7, maximum: 3650 } } }
+      responses:
+        '200': { description: 'Counts: `{ deleted, kept_since }`.' }
+        '400': { description: '`keep_days` outside 7 to 3650.' }
+        '403': { description: 'Caller is not the super admin.' }
 
 components:
   securitySchemes:
@@ -1881,6 +1949,18 @@ components:
         (`abk_…`, from `POST /v1/keys`). The header `X-API-Key: <token>` is accepted as an alternative.
 
   parameters:
+    Page:
+      name: page
+      in: query
+      required: false
+      description: 1-based page number. Only used together with `per_page`.
+      schema: { type: integer, minimum: 1, default: 1 }
+    PerPage:
+      name: per_page
+      in: query
+      required: false
+      description: 'Opts in to paging, and the response becomes `{ items, total, page, per_page, pages }`. 1–200; larger values are clamped. Without it the endpoint returns its older bare array.'
+      schema: { type: integer, minimum: 1, maximum: 200 }
     Ns:
       name: ns
       in: path
@@ -1940,6 +2020,16 @@ components:
           example: 'Failed to deserialize the JSON body into the target type: missing field `environment` at line 1 column 2'
 
   schemas:
+    Page:
+      type: object
+      description: One page of a list. `items` is the endpoint's usual element type.
+      required: [items, total, page, per_page, pages]
+      properties:
+        items: { type: array, items: {} }
+        total: { type: integer, description: Matches across all pages, after filters. }
+        page: { type: integer }
+        per_page: { type: integer }
+        pages: { type: integer }
     Error:
       type: object
       required: [error]
@@ -1990,6 +2080,15 @@ components:
           type: array
           items: { $ref: '#/components/schemas/Variant' }
         tags: { type: array, maxItems: 10, items: { $ref: '#/components/schemas/Name' }, description: 'Free-form labels. Unknown names are created.' }
+        states:
+          type: object
+          description: 'Only in the list response. Per environment (those you can read) the flag has a config for: whether it is enabled and which strategy type it uses. Environments with no config are absent.'
+          additionalProperties:
+            type: object
+            required: [enabled, strategy]
+            properties:
+              enabled: { type: boolean }
+              strategy: { type: string, description: 'Strategy type, e.g. static or percentage.' }
 
     FlagCreate:
       type: object

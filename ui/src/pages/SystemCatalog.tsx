@@ -121,11 +121,11 @@ function EnvRow({ env, others, index, count, canEdit, move, busy }: { env: EnvIn
             onChange={setColor}
             rightSection={color && canEdit ? <ActionIcon size="xs" variant="subtle" color="gray" aria-label="Use automatic colour" onClick={() => setColor("")}>×</ActionIcon> : undefined}
           />
-          <NumberInput label="Approvals required" description="0 = none" w={160} min={0} max={10} disabled={!canEdit} value={req} onChange={(v) => setReq(Number(v) || 0)} />
+          <NumberInput label="Approvals required" description="0 = none" placeholder="0" w={160} min={0} max={10} disabled={!canEdit} value={req} onChange={(v) => setReq(Number(v) || 0)} />
           <TagsInput label="Approvers" description="Only these users, who also hold approve access" w={260} disabled={!canEdit} data={candidates} value={approvers} onChange={setApprovers} placeholder={approvers.length ? undefined : "none: nobody can approve"} />
           <Switch label="Direct edits" description="Off: promotion only" disabled={!canEdit} checked={direct} onChange={(e) => setDirect(e.currentTarget.checked)} />
-          <TagsInput label="Can promote to" description="* = any" w={200} disabled={!canEdit} data={["*", ...others]} value={promotesTo} onChange={setPromotesTo} />
-          <TagsInput label="Can copy from" description="Higher envs allowed to copy into this one" w={220} disabled={!canEdit} data={others} value={copyFrom} onChange={setCopyFrom} />
+          <TagsInput label="Can promote to" description="* = any" placeholder="Pick environments" w={200} disabled={!canEdit} data={["*", ...others]} value={promotesTo} onChange={setPromotesTo} />
+          <TagsInput label="Can copy from" description="Higher envs allowed to copy into this one" placeholder="Pick environments" w={220} disabled={!canEdit} data={others} value={copyFrom} onChange={setCopyFrom} />
           {canEdit && (
             <>
               <Button disabled={!dirty} loading={save.isPending} onClick={() => save.mutate()}>
@@ -178,8 +178,8 @@ function AddEnv() {
         <Group align="flex-end" wrap="wrap">
           <TextInput label="New environment" placeholder="a-z 0-9 - _ ." value={name} onChange={(e) => setName(e.currentTarget.value)} />
           <ColorInput label="Colour" w={170} format="hex" swatches={swatches} placeholder="Automatic" value={color} onChange={setColor} />
-          <NumberInput label="Approvals required" w={160} min={0} max={10} value={req} onChange={(v) => setReq(Number(v) || 0)} />
-          <TagsInput label="Approvers" w={260} data={candidates} value={approvers} onChange={setApprovers} />
+          <NumberInput label="Approvals required" placeholder="0" w={160} min={0} max={10} value={req} onChange={(v) => setReq(Number(v) || 0)} />
+          <TagsInput label="Approvers" placeholder="Pick users" w={260} data={candidates} value={approvers} onChange={setApprovers} />
           <Button type="submit" loading={m.isPending} disabled={!name}>
             Add to pipeline
           </Button>

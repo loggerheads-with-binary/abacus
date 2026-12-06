@@ -46,8 +46,8 @@ function ProfileForm({ user }: { user: User }) {
       >
         <Stack gap="md">
           <SimpleGrid cols={{ base: 1, sm: 2 }} spacing="md">
-            <TextInput label="Name" value={name} onChange={(e) => setName(e.currentTarget.value)} />
-            <TextInput label="Email" value={email} onChange={(e) => setEmail(e.currentTarget.value)} />
+            <TextInput label="Name" placeholder="Your name" value={name} onChange={(e) => setName(e.currentTarget.value)} />
+            <TextInput label="Email" placeholder="you@example.com" value={email} onChange={(e) => setEmail(e.currentTarget.value)} />
           </SimpleGrid>
           <Text size="xs" c="dimmed">
             Your email is unique, and you can sign in with it.{" "}

@@ -1,4 +1,5 @@
-import { Alert, Badge, Card, Code, Group, Select, SimpleGrid, Stack, Switch, Table, Tabs, Text } from "@mantine/core";
+import { Alert, Badge, Card, Code, Group, Select, SimpleGrid, Stack, Switch, Table, Text } from "@mantine/core";
+import { Tabs } from "../components/kit/Tabs";
 import { IconChartBar, IconFlagOff, IconKey } from "@tabler/icons-react";
 import { useQuery } from "@tanstack/react-query";
 import { useState } from "react";
@@ -97,7 +98,7 @@ export default function Analytics() {
     queryFn: () => get<KeyUsageRow[]>(`/v1/analytics/keys?${qs({ namespace: ns, env, flag, since, exclude_test: noTest })}`),
     refetchInterval: 30_000,
   });
-  const keys = useQuery({ queryKey: ["keys"], queryFn: () => get<ApiKey[]>("/v1/keys") });
+  const keys = useQuery({ queryKey: ["keys", "all"], queryFn: () => get<ApiKey[]>("/v1/keys?status=all") });
   const keyByName = new Map((keys.data ?? []).map((k) => [k.name, k]));
   const usedNames = new Set((usage.data ?? []).map((u) => u.key_name));
   const idle = (keys.data ?? []).filter((k) => !k.revoked && !k.expired && !usedNames.has(k.name));

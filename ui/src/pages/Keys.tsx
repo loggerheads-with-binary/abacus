@@ -1,12 +1,14 @@
-import { Alert, Badge, Button, Card, Code, CopyButton, Group, Modal, NumberInput, Select, Stack, Switch, Table, TagsInput, Text, TextInput } from "@mantine/core";
-import { useDisclosure } from "@mantine/hooks";
-import { IconCheck, IconCopy, IconKey, IconPlus } from "@tabler/icons-react";
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { Alert, Badge, Button, Card, Code, CopyButton, Group, Modal, NumberInput, SegmentedControl, Select, Skeleton, Stack, Switch, Table, TagsInput, Text, TextInput } from "@mantine/core";
+import { Tabs } from "../components/kit/Tabs";
+import { useDebouncedValue, useDisclosure } from "@mantine/hooks";
+import { IconCheck, IconCopy, IconKey, IconPlus, IconSearch } from "@tabler/icons-react";
+import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
-import { del, get, patch, post } from "../api";
+import { del, patch, post } from "../api";
 import { EmptyState, PageHeader } from "../components/ui";
 import { useAuth } from "../auth";
-import { useEnvironments, useNamespaces } from "../hooks";
+import { useEnvironments, useNamespaces, usePaged } from "../hooks";
+import { Pager } from "../components/kit/Pager";
 import type { ApiKey, KeyKind } from "../types";
 import { describeScope, fmtTime, notifyError, notifyOk } from "../util";
 
@@ -23,7 +25,7 @@ function CreateKeyModal({ opened, onClose }: { opened: boolean; onClose: () => v
   const [days, setDays] = useState<number | string>(180);
   const [defNs, setDefNs] = useState<string | null>(null);
   const [defEnv, setDefEnv] = useState<string | null>(null);
-  const [tags, setTags] = useState<string[]>(["frontend"]);
+  const [tags, setTags] = useState<string[]>([]);
   const [ips, setIps] = useState<string[]>([]);
   const [token, setToken] = useState<string | null>(null);
   const p = user!.permissions;
@@ -61,7 +63,7 @@ function CreateKeyModal({ opened, onClose }: { opened: boolean; onClose: () => v
     setDays(180);
     setDefNs(null);
     setDefEnv(null);
-    setTags(["frontend"]);
+    setTags([]);
     setIps([]);
     onClose();
   };
@@ -110,8 +112,8 @@ function CreateKeyModal({ opened, onClose }: { opened: boolean; onClose: () => v
               { value: "generator", label: "Generator: mints 1-hour access keys" },
             ]}
           />
-          <TextInput label="Name" description="For your reference, e.g. checkout-service" value={name} onChange={(e) => setName(e.currentTarget.value)} data-autofocus />
-          {scoped && <TagsInput label="Namespaces" description="Press Enter after each." data={ns.data ?? []} value={namespaces} onChange={setNamespaces} />}
+          <TextInput label="Name" placeholder="checkout-service" value={name} onChange={(e) => setName(e.currentTarget.value)} data-autofocus />
+          {scoped && <TagsInput label="Namespaces" placeholder="Pick or type, then Enter" data={ns.data ?? []} value={namespaces} onChange={setNamespaces} />}
           {scoped && (
             <TagsInput
               label="Environments"
@@ -122,13 +124,14 @@ function CreateKeyModal({ opened, onClose }: { opened: boolean; onClose: () => v
             />
           )}
           <Group grow>
-            <Select label="Default namespace" description={kind === "client" ? undefined : "Optional"} clearable={kind !== "client"} data={ns.data ?? []} value={defNs} onChange={setDefNs} />
-            <Select label="Default environment" description={kind === "client" ? undefined : "Optional"} clearable={kind !== "client"} data={envs.data ?? []} value={defEnv} onChange={setDefEnv} />
+            <Select label="Default namespace" placeholder={kind === "client" ? "Select a namespace" : "Optional"} clearable={kind !== "client"} data={ns.data ?? []} value={defNs} onChange={setDefNs} />
+            <Select label="Default environment" placeholder={kind === "client" ? "Select an environment" : "Optional"} clearable={kind !== "client"} data={envs.data ?? []} value={defEnv} onChange={setDefEnv} />
           </Group>
           <Text size="xs" c="dimmed" mt={-8}>Used when an evaluate call names no namespace or environment.</Text>
-          {kind === "client" && <TagsInput label="Flag tags" description="Only flags with one of these tags can be read, one at a time. No listing." value={tags} onChange={setTags} />}
+          {kind === "client" && <TagsInput label="Flag tags" description="Only flags with one of these tags can be read, one at a time. No listing." placeholder="e.g. frontend" value={tags} onChange={setTags} />}
           <NumberInput
             label="Expires in (days)"
+            placeholder="180"
             description={kind === "service" ? "Up to 180 days is recommended." : needsExpiry ? "Required, 89 at most." : "Empty = never expires."}
             min={1}
             max={maxDays}
@@ -139,7 +142,7 @@ function CreateKeyModal({ opened, onClose }: { opened: boolean; onClose: () => v
           {kind === "service" && (days_ === null || days_ > 180) && (
             <Alert color="yellow">Long-lived keys are riskier. Prefer 180 days or less and rotate.</Alert>
           )}
-          <TagsInput label="Allowed IPs" description="Addresses or CIDRs, e.g. 203.0.113.7 or 10.0.0.0/8. Empty = any address." placeholder="Press Enter after each" value={ips} onChange={setIps} />
+          <TagsInput label="Allowed IPs" description="Empty = any address." placeholder="203.0.113.7 or 10.0.0.0/8" value={ips} onChange={setIps} />
           {scoped && <Switch label="Can write" description="Otherwise the key can only evaluate and read." checked={write} disabled={!p.write} onChange={(e) => setWrite(e.currentTarget.checked)} />}
           <Text size="xs" c="dimmed">
             A key never has more access than you do
@@ -200,6 +203,7 @@ function EditKeyModal({ k, onClose }: { k: ApiKey | null; onClose: () => void })
           </Text>
           <NumberInput
             label="New expiry, in days from now"
+            placeholder="e.g. 90"
             description={k.kind === "user" ? "89 days at most. Empty = keep the current expiry." : "Empty = keep the current expiry."}
             min={1}
             max={maxDays}
@@ -207,7 +211,7 @@ function EditKeyModal({ k, onClose }: { k: ApiKey | null; onClose: () => void })
             value={days}
             onChange={setDays}
           />
-          <TagsInput label="Allowed IPs" description="Addresses or CIDRs. Empty = any address." placeholder="Press Enter after each" value={ips} onChange={setIps} />
+          <TagsInput label="Allowed IPs" description="Empty = any address." placeholder="203.0.113.7 or 10.0.0.0/8" value={ips} onChange={setIps} />
           <Group justify="flex-end">
             <Button variant="subtle" onClick={close}>
               Cancel
@@ -221,11 +225,27 @@ function EditKeyModal({ k, onClose }: { k: ApiKey | null; onClose: () => void })
     </Modal>
   );
 }
+const TYPE_TABS: { value: "all" | KeyKind; label: string }[] = [
+  { value: "all", label: "All" },
+  { value: "service", label: "Service" },
+  { value: "user", label: "User" },
+  { value: "client", label: "Client-side" },
+  { value: "generator", label: "Generator" },
+];
+type Status = "active" | "expired" | "revoked" | "all";
 export default function Keys() {
   const qc = useQueryClient();
+  const [type, setType] = useState<"all" | KeyKind>("all");
+  const [status, setStatus] = useState<Status>("active");
+  const [search, setSearch] = useState("");
   const [creating, c] = useDisclosure();
   const [editing, setEditing] = useState<ApiKey | null>(null);
-  const q = useQuery({ queryKey: ["keys"], queryFn: () => get<ApiKey[]>("/v1/keys") });
+  // filtering, sorting and paging are done by the server (GET /v1/keys?kind&status&q&sort&page&per_page)
+  const [term] = useDebouncedValue(search.trim(), 300);
+  const [sort, setSort] = useState("-created");
+  const [perPage, setPerPage] = useState(25);
+  const q = usePaged<ApiKey>("keys", "/v1/keys", { kind: type === "all" ? undefined : type, status, q: term, sort }, { perPage });
+  const filtered = type !== "all" || status !== "active" || !!term;
   const revoke = useMutation({
     mutationFn: (id: string) => post(`/v1/keys/${id}/revoke`, {}),
     onSuccess: () => {
@@ -242,6 +262,7 @@ export default function Keys() {
     },
     onError: (e) => notifyError(e),
   });
+  const shown = q.data?.items ?? [];
   return (
     <Stack>
       <PageHeader
@@ -253,6 +274,49 @@ export default function Keys() {
           </Button>
         }
       />
+      <Tabs value={type} onChange={(v) => v && setType(v as typeof type)} keepMounted={false}>
+        <Group justify="space-between" align="flex-end" gap="md" wrap="wrap">
+          <Tabs.List aria-label="Key type" style={{ flex: 1, minWidth: 0 }}>
+            {TYPE_TABS.map((t) => (
+              <Tabs.Tab key={t.value} value={t.value}>
+                {t.label}
+              </Tabs.Tab>
+            ))}
+          </Tabs.List>
+        </Group>
+        <Group justify="space-between" gap="sm" mt="md" mb="md">
+          <TextInput w={{ base: "100%", sm: 300 }} placeholder="Search by name, owner or scope…" aria-label="Search keys" leftSection={<IconSearch size={16} />} value={search} onChange={(e) => setSearch(e.currentTarget.value)} />
+          <Group gap="sm">
+          <Select
+            w={190}
+            aria-label="Sort by"
+            allowDeselect={false}
+            data={[
+              { value: "-created", label: "Newest first" },
+              { value: "created", label: "Oldest first" },
+              { value: "name", label: "Name A–Z" },
+              { value: "-name", label: "Name Z–A" },
+              { value: "expires", label: "Expires soonest" },
+              { value: "-expires", label: "Expires last" },
+            ]}
+            value={sort}
+            onChange={(v) => v && setSort(v)}
+          />
+          <SegmentedControl
+            aria-label="Key status"
+            value={status}
+            onChange={(v) => setStatus(v as Status)}
+            data={[
+              { value: "active", label: "Active" },
+              { value: "expired", label: "Expired" },
+              { value: "revoked", label: "Revoked" },
+              { value: "all", label: "All" },
+            ]}
+          />
+          </Group>
+        </Group>
+        <Tabs.Panel value={type}>
+      {q.isError && <Alert color="red" title="Could not load keys">{q.error.message}</Alert>}
       <Card p={0} style={{ overflowX: "auto" }}>
       <Table highlightOnHover verticalSpacing="sm" horizontalSpacing="md">
         <Table.Thead>
@@ -268,7 +332,7 @@ export default function Keys() {
           </Table.Tr>
         </Table.Thead>
         <Table.Tbody>
-          {(q.data ?? []).map((k) => (
+          {shown.map((k) => (
             <Table.Tr key={k.id} opacity={k.revoked || k.expired ? 0.5 : 1} style={k.revoked ? undefined : { cursor: "pointer" }} onClick={() => !k.revoked && setEditing(k)}>
               <Table.Td fw={600}>{k.name}</Table.Td>
               <Table.Td>
@@ -327,10 +391,39 @@ export default function Keys() {
           ))}
         </Table.Tbody>
       </Table>
-      {q.data?.length === 0 && (
-        <EmptyState icon={IconKey} title="No API keys yet" text="Create a key for each service that needs to evaluate flags, so you can revoke them independently." action={<Button leftSection={<IconPlus size={16} />} onClick={c.open}>New key</Button>} />
+      {q.isLoading && (
+        <Stack p="md" gap="sm">
+          {[0, 1, 2].map((i) => (
+            <Skeleton key={i} h={28} />
+          ))}
+        </Stack>
+      )}
+      {q.data?.total === 0 && !filtered && (
+        <EmptyState icon={IconKey} title="No active API keys" text="Create a key for each service that needs to evaluate flags, so you can revoke them independently." action={<Button leftSection={<IconPlus size={16} />} onClick={c.open}>New key</Button>} />
+      )}
+      {q.data?.total === 0 && filtered && (
+        <EmptyState
+          icon={IconSearch}
+          title="No keys match"
+          text="Nothing fits these filters."
+          action={
+            <Button
+              variant="default"
+              onClick={() => {
+                setType("all");
+                setStatus("active");
+                setSearch("");
+              }}
+            >
+              Clear filters
+            </Button>
+          }
+        />
       )}
       </Card>
+      <Pager data={q.data} page={q.page} onPage={q.setPage} perPage={perPage} onPerPage={setPerPage} noun="keys" />
+        </Tabs.Panel>
+      </Tabs>
       <CreateKeyModal opened={creating} onClose={c.close} />
       <EditKeyModal k={editing} onClose={() => setEditing(null)} />
     </Stack>

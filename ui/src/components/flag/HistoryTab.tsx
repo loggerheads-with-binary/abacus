@@ -1,8 +1,9 @@
-import { Badge, Button, Code, Group, Loader, Modal, SimpleGrid, Skeleton, Stack, Text, Timeline } from "@mantine/core";
+import { Badge, Button, Group, Loader, Modal, Skeleton, Stack, Text, Timeline } from "@mantine/core";
 import { IconHistory } from "@tabler/icons-react";
-import { useQuery } from "@tanstack/react-query";
 import { useState } from "react";
-import { get } from "../../api";
+import { usePaged } from "../../hooks";
+import { JsonDiff } from "../JsonDiff";
+import { Pager } from "../kit/Pager";
 import type { AuditEntry, Flag } from "../../types";
 import { EmptyState, ago } from "../ui";
 
@@ -11,13 +12,11 @@ const tone = (a: string) => (a.startsWith("flag.delete") ? "red" : a.includes("p
 /** Who changed this flag, when, and what it was before and after. Config changes show the environment. */
 export function HistoryTab({ flag, env }: { flag: Flag; env: string }) {
   const [open, setOpen] = useState<AuditEntry | null>(null);
-  const q = useQuery({
-    queryKey: ["flag-history", flag.namespace, flag.key, env],
-    queryFn: () => get<AuditEntry[]>(`/v1/audit?namespace=${flag.namespace}&flag=${flag.key}&env=${env}&limit=100`),
-  });
+  const [perPage, setPerPage] = useState(20);
+  const q = usePaged<AuditEntry>(["flag-history", flag.namespace, flag.key], "/v1/audit", { namespace: flag.namespace, flag: flag.key, env }, { perPage });
   if (q.isLoading) return <Stack><Skeleton h={18} /><Skeleton h={18} w="75%" /><Skeleton h={18} w="55%" /></Stack>;
   if (q.isError) return <Text c="red">{q.error.message}</Text>;
-  const rows = q.data ?? [];
+  const rows = q.data?.items ?? [];
   if (rows.length === 0) return <EmptyState icon={IconHistory} title="No changes recorded" text="Edits and promotions of this flag will be listed here." />;
   return (
     <>
@@ -52,23 +51,9 @@ export function HistoryTab({ flag, env }: { flag: Flag; env: string }) {
           </Timeline.Item>
         ))}
       </Timeline>
+      <Pager data={q.data} page={q.page} onPage={q.setPage} perPage={perPage} onPerPage={setPerPage} noun="changes" />
       <Modal opened={!!open} onClose={() => setOpen(null)} title={open?.action} size="xl">
-        {open && (
-          <SimpleGrid cols={{ base: 1, sm: 2 }}>
-            <div>
-              <Text size="xs" c="dimmed" mb={4}>
-                Before
-              </Text>
-              <Code block>{open.old != null ? JSON.stringify(open.old, null, 2) : "(none)"}</Code>
-            </div>
-            <div>
-              <Text size="xs" c="dimmed" mb={4}>
-                After
-              </Text>
-              <Code block>{open.new != null ? JSON.stringify(open.new, null, 2) : "(none)"}</Code>
-            </div>
-          </SimpleGrid>
-        )}
+        {open && <JsonDiff before={open.old} after={open.new} />}
       </Modal>
       {q.isFetching && <Loader size="xs" />}
     </>

@@ -1,0 +1,73 @@
+/* Design tokens. Light is warm ivory + forest; dark is deep green-black (never pure black).
+   Spacing follows a 4/8px scale: --s-1 = 4px, --s-2 = 8px, ... */
+:root {
+  --bg: #f4f1e8;
+  --surface: #fbf9f3;
+  --surface-2: #ece8db;
+  --border: #d9d3c2;
+  --border-strong: #c3bca8;
+  --text: #19271f;
+  --muted: #566459;
+  --accent: #7d5f26; /* brass, 5.2:1 on --bg */
+  --accent-soft: #e9dfc4;
+  --primary: #2c4a39; /* forest */
+  --primary-hover: #223a2d;
+  --primary-fg: #f7f4ea;
+  --primary-soft: #dfe7dc;
+  --ring: #9a7a35;
+  --danger: #9c3a2c;
+  --on: #2f7a4d;
+  --on-fg: #1d5a37;
+  --on-soft: #dcebdf;
+  --shadow-1: 0 1px 2px rgb(25 39 31 / 6%);
+  --shadow-2: 0 1px 2px rgb(25 39 31 / 5%), 0 8px 24px -8px rgb(25 39 31 / 14%);
+  --shadow-3: 0 2px 4px rgb(25 39 31 / 6%), 0 24px 48px -16px rgb(25 39 31 / 24%);
+
+  --s-1: 4px;
+  --s-2: 8px;
+  --s-3: 12px;
+  --s-4: 16px;
+  --s-5: 24px;
+  --s-6: 32px;
+  --s-7: 48px;
+  --radius-sm: 8px;
+  --radius: 12px;
+  --radius-lg: 16px;
+  --radius-xl: 20px;
+  --ease: cubic-bezier(0.2, 0.7, 0.2, 1);
+  --dur: 180ms;
+
+  --font-sans: "Inter Variable", Inter, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+  --font-serif: "Fraunces Variable", Fraunces, "Iowan Old Style", Georgia, serif;
+  --font-mono: ui-monospace, "SF Mono", "JetBrains Mono", Menlo, Consolas, monospace;
+  color-scheme: light;
+}
+
+[data-theme="dark"] {
+  --bg: #0b110e;
+  --surface: #111a15;
+  --surface-2: #19241d;
+  --border: #25332a;
+  --border-strong: #35473b;
+  --text: #ece8da;
+  --muted: #9aa99e; /* 7.4:1 on --bg */
+  --accent: #cfae66;
+  --accent-soft: #2c2616;
+  --primary: #a9c4b0; /* sage */
+  --primary-hover: #bdd3c3;
+  --primary-fg: #0b110e;
+  --primary-soft: #1d2d23;
+  --ring: #cfae66;
+  --danger: #e0806f;
+  --on: #6fcf97;
+  --on-fg: #8fe0b0;
+  --on-soft: #17301f;
+  --shadow-1: 0 1px 2px rgb(0 0 0 / 30%);
+  --shadow-2: 0 1px 2px rgb(0 0 0 / 30%), 0 8px 24px -8px rgb(0 0 0 / 50%);
+  --shadow-3: 0 2px 4px rgb(0 0 0 / 30%), 0 24px 48px -16px rgb(0 0 0 / 70%);
+  color-scheme: dark;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  :root { --dur: 0.01ms; }
+}

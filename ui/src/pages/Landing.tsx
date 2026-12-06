@@ -115,9 +115,9 @@ export default function Landing() {
           <svg viewBox="0 0 400 400" style={{ position: "absolute", right: -80, bottom: -80, width: 520, opacity: 0.18 }} aria-hidden>
             {[80, 160, 240, 320].map((y, r) => (
               <g key={y}>
-                <line x1="20" y1={y} x2="380" y2={y} stroke="#fff" strokeWidth="4" />
+                <line x1="20" y1={y} x2="380" y2={y} stroke="#e9dfc4" strokeWidth="4" />
                 {[0, 1, 2, 3, 4].map((b) => (
-                  <circle key={b} cx={60 + b * 56 + ((r * 37 + b * 23) % 90)} cy={y} r="22" fill="#fff" style={{ animation: `ab-float ${4 + ((r + b) % 3)}s ease-in-out ${b * 0.3}s infinite` }} />
+                  <circle key={b} cx={60 + b * 56 + ((r * 37 + b * 23) % 90)} cy={y} r="22" fill="#d9b869" style={{ animation: `ab-float ${4 + ((r + b) % 3)}s ease-in-out ${b * 0.3}s infinite` }} />
                 ))}
               </g>
             ))}
@@ -145,8 +145,8 @@ export default function Landing() {
                 }}
               >
                 <Stack>
-                  <TextInput label="Username or email" autoComplete="username webauthn" autoFocus value={identifier} onChange={(e) => setIdentifier(e.currentTarget.value)} />
-                  <PasswordInput label="Password" autoComplete="current-password" value={password} onChange={(e) => setPassword(e.currentTarget.value)} />
+                  <TextInput label="Username or email" placeholder="you@example.com" autoComplete="username webauthn" autoFocus value={identifier} onChange={(e) => setIdentifier(e.currentTarget.value)} />
+                  <PasswordInput label="Password" placeholder="Your password" autoComplete="current-password" value={password} onChange={(e) => setPassword(e.currentTarget.value)} />
                   <Button type="submit" loading={busy} disabled={!identifier || !password}>
                     Sign in
                   </Button>

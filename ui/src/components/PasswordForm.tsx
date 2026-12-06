@@ -29,10 +29,11 @@ export function PasswordForm({ hasPassword, onDone }: { hasPassword: boolean; on
       }}
     >
       <Stack gap="sm">
-        {hasPassword && <PasswordInput label="Current password" autoComplete="current-password" value={current} onChange={(e) => setCurrent(e.currentTarget.value)} />}
-        <PasswordInput label="New password (at least 8 characters)" autoComplete="new-password" value={next} onChange={(e) => setNext(e.currentTarget.value)} />
+        {hasPassword && <PasswordInput label="Current password" placeholder="Your current password" autoComplete="current-password" value={current} onChange={(e) => setCurrent(e.currentTarget.value)} />}
+        <PasswordInput label="New password" description="At least 8 characters." placeholder="Choose a new password" autoComplete="new-password" value={next} onChange={(e) => setNext(e.currentTarget.value)} />
         <PasswordInput
           label="Confirm new password"
+          placeholder="Repeat the new password"
           autoComplete="new-password"
           value={confirm}
           error={confirm && next !== confirm ? "Passwords do not match" : undefined}

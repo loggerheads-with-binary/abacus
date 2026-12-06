@@ -237,16 +237,24 @@ async fn finish(
 struct Q {
     status: Option<String>,
     namespace: Option<String>,
+    /// Case-insensitive match on namespace, environments and requester.
+    q: Option<String>,
+    page: Option<i64>,
+    per_page: Option<i64>,
 }
 
 async fn list(State(s): State<AppState>, h: HeaderMap, Query(q): Query<Q>) -> R {
     let p = authenticate(&s, &h).await?;
     let c = db::connect(&s.db).await?;
     let opt = |o: Option<String>| o.map_or(libsql::Value::Null, libsql::Value::Text);
+    let paging = crate::paging::Paging::new(q.page, q.per_page);
+    // unpaged callers keep the old cap of 200; the permission filter runs below, so pages are cut after it
+    let cap = if paging.is_some() { 5000 } else { 200 };
+    let pat = crate::paging::like(q.q.as_deref().unwrap_or(""));
     let mut rows = c
         .query(
-            &format!("SELECT {COLS} FROM approvals WHERE (?1 IS NULL OR status = ?1) AND (?2 IS NULL OR namespace = ?2) ORDER BY created_at DESC LIMIT 200"),
-            params![opt(q.status), opt(q.namespace)],
+            &format!("SELECT {COLS} FROM approvals WHERE (?1 IS NULL OR status = ?1) AND (?2 IS NULL OR namespace = ?2) AND lower(namespace || ' ' || from_env || ' ' || to_env || ' ' || requested_by) LIKE ?3 ESCAPE '\\' ORDER BY created_at DESC LIMIT {cap}"),
+            params![opt(q.status), opt(q.namespace), pat.as_str()],
         )
         .await?;
     let mut out = vec![];
@@ -256,7 +264,10 @@ async fn list(State(s): State<AppState>, h: HeaderMap, Query(q): Query<Q>) -> R 
             out.push(a.json(&c).await?);
         }
     }
-    Ok(Json(json!(out)))
+    Ok(Json(match paging {
+        Some(pg) => pg.slice(out),
+        None => json!(out),
+    }))
 }
 
 async fn get_one(State(s): State<AppState>, h: HeaderMap, Path(id): Path<String>) -> R {

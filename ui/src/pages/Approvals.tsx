@@ -1,11 +1,13 @@
-import { Accordion, Badge, Button, Card, Code, Group, Modal, Paper, Progress, SegmentedControl, Stack, Table, Text, Textarea, Timeline } from "@mantine/core";
-import { IconChecklist } from "@tabler/icons-react";
+import { Accordion, Badge, Button, Card, Code, Group, Modal, Paper, Progress, SegmentedControl, Stack, Table, Text, Textarea, TextInput, Timeline } from "@mantine/core";
+import { useDebouncedValue } from "@mantine/hooks";
+import { IconChecklist, IconSearch } from "@tabler/icons-react";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
 import { post } from "../api";
 import { EmptyState, PageHeader, ago } from "../components/ui";
 import { useAuth } from "../auth";
-import { useApprovals } from "../hooks";
+import { usePaged } from "../hooks";
+import { Pager } from "../components/kit/Pager";
 import type { ApprovalRequest } from "../types";
 import { covers, fmtTime, notifyError, notifyOk } from "../util";
 
@@ -30,6 +32,7 @@ export function ApprovalDetail({ a, onClose }: { a: ApprovalRequest; onClose: ()
       else notifyOk(verb === "approve" ? "Approved and applied" : verb === "reject" ? "Rejected" : "Cancelled");
       void qc.invalidateQueries({ queryKey: ["approvals"] });
       void qc.invalidateQueries({ queryKey: ["flag"] });
+      void qc.invalidateQueries({ queryKey: ["flags"] });
       onClose();
     },
     onError: (e) => notifyError(e),
@@ -97,7 +100,7 @@ export function ApprovalDetail({ a, onClose }: { a: ApprovalRequest; onClose: ()
 
       {a.status === "pending" && (canDecide || canCancel) && (
         <>
-          <Textarea label="Your reason" description="Required for approving, rejecting or cancelling." required autosize minRows={2} maxLength={1000} value={reason} onChange={(e) => setReason(e.currentTarget.value)} />
+          <Textarea label="Your reason" description="Required for approving, rejecting or cancelling." placeholder="Add context for the requester" required autosize minRows={2} maxLength={1000} value={reason} onChange={(e) => setReason(e.currentTarget.value)} />
           <Group justify="flex-end">
             {canCancel && (
               <Button variant="subtle" color="gray" disabled={noReason} loading={busy("cancel")} onClick={() => act.mutate("cancel")}>
@@ -133,11 +136,16 @@ export function ApprovalDetail({ a, onClose }: { a: ApprovalRequest; onClose: ()
 
 export default function Approvals() {
   const [status, setStatus] = useState("pending");
-  const q = useApprovals(status, 20_000);
+  const [search, setSearch] = useState("");
+  const [term] = useDebouncedValue(search.trim(), 300);
+  const [perPage, setPerPage] = useState(25);
+  // the server filters by status and search, and cuts the pages
+  const q = usePaged<ApprovalRequest>("approvals", "/v1/approvals", { status: status === "all" ? undefined : status, q: term }, { perPage, refetchMs: 20_000 });
   const [open, setOpen] = useState<ApprovalRequest | null>(null);
   return (
     <Stack>
       <PageHeader title="Approvals" description="Promotions into protected environments wait here for a second person to review and approve." actions={<SegmentedControl value={status} onChange={setStatus} data={["pending", "approved", "rejected", "cancelled", "all"]} />} />
+      <TextInput w={{ base: "100%", sm: 320 }} placeholder="Search by namespace, environment or requester…" aria-label="Search approvals" leftSection={<IconSearch size={16} />} value={search} onChange={(e) => setSearch(e.currentTarget.value)} />
       <Card p={0} style={{ overflowX: "auto" }}>
       <Table highlightOnHover verticalSpacing="sm" horizontalSpacing="md">
         <Table.Thead>
@@ -151,7 +159,7 @@ export default function Approvals() {
           </Table.Tr>
         </Table.Thead>
         <Table.Tbody>
-          {(q.data ?? []).map((a) => (
+          {(q.data?.items ?? []).map((a) => (
             <Table.Tr key={a.id} style={{ cursor: "pointer" }} onClick={() => setOpen(a)}>
               <Table.Td>
                 {a.namespace}: {a.from} → <b>{a.to}</b>
@@ -169,8 +177,9 @@ export default function Approvals() {
           ))}
         </Table.Tbody>
       </Table>
-      {q.data?.length === 0 && <EmptyState icon={IconChecklist} title={status === "pending" ? "You're all caught up" : "Nothing here"} text={status === "pending" ? "No promotions are waiting for approval." : "No requests with this status."} />}
+      {q.data?.total === 0 && (term ? <EmptyState icon={IconSearch} title="No matching requests" text="Try a different search." /> : <EmptyState icon={IconChecklist} title={status === "pending" ? "You're all caught up" : "Nothing here"} text={status === "pending" ? "No promotions are waiting for approval." : "No requests with this status."} />)}
       </Card>
+      <Pager data={q.data} page={q.page} onPage={q.setPage} perPage={perPage} onPerPage={setPerPage} noun="requests" />
       <Modal opened={!!open} onClose={() => setOpen(null)} title="Promotion request" size="lg">
         {open && <ApprovalDetail a={open} onClose={() => setOpen(null)} />}
       </Modal>

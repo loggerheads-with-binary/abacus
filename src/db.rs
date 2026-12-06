@@ -113,7 +113,7 @@ pub async fn env_rules(c: &Connection, env: &str) -> Result<EnvRules, AppError> 
 pub async fn get_flag(c: &Connection, ns: &str, key: &str) -> Result<Option<Flag>, AppError> {
     let mut rows = c
         .query(
-            "SELECT kind, description, variants FROM flags WHERE namespace = ?1 AND flag_key = ?2",
+            "SELECT kind, description, variants, icon FROM flags WHERE namespace = ?1 AND flag_key = ?2",
             params![ns, key],
         )
         .await?;
@@ -126,6 +126,7 @@ pub async fn get_flag(c: &Connection, ns: &str, key: &str) -> Result<Option<Flag
         kind: serde_json::from_value(serde_json::Value::String(s(&r, 0)?))?,
         description: s(&r, 1)?,
         variants: serde_json::from_str(&s(&r, 2)?)?,
+        icon: r.get::<Option<String>>(3)?,
     }))
 }
 

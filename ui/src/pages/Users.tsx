@@ -1,11 +1,13 @@
-import { Badge, Button, Group, Modal, PasswordInput, Select, Stack, Switch, Table, TagsInput, Text, TextInput, Title, Tooltip } from "@mantine/core";
-import { useDisclosure } from "@mantine/hooks";
-import { IconPlus, IconTrash, IconWand } from "@tabler/icons-react";
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { Badge, Button, Card, Group, Modal, PasswordInput, SegmentedControl, Select, Skeleton, Stack, Switch, Table, TagsInput, Text, TextInput, Title, Tooltip } from "@mantine/core";
+import { useDebouncedValue, useDisclosure } from "@mantine/hooks";
+import { IconPlus, IconSearch, IconTrash, IconWand } from "@tabler/icons-react";
+import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
-import { del, get, patch, post } from "../api";
+import { del, patch, post } from "../api";
 import { useAuth } from "../auth";
-import { useEnvironments, useNamespaces } from "../hooks";
+import { useEnvironments, useNamespaces, usePaged } from "../hooks";
+import { Pager } from "../components/kit/Pager";
+import { EmptyState } from "../components/ui";
 import type { User } from "../types";
 import { describeScope, fmtTime, notifyError, notifyOk, randomPassword } from "../util";
 import { UserAvatar } from "../components/UserAvatar";
@@ -46,14 +48,15 @@ function AddUserModal({ opened, onClose }: { opened: boolean; onClose: () => voi
     <Modal opened={opened} onClose={onClose} title="Add user" size="lg">
       <Stack>
         <Group grow align="flex-start">
-          <TextInput label="Username" description="a-z 0-9 - _ ." value={f.username} onChange={(e) => set("username", e.currentTarget.value)} data-autofocus />
-          <TextInput label="Name" description="Optional, shown instead of the username." value={f.name} onChange={(e) => set("name", e.currentTarget.value)} />
+          <TextInput label="Username" description="a-z 0-9 - _ ." placeholder="jane.doe" value={f.username} onChange={(e) => set("username", e.currentTarget.value)} data-autofocus />
+          <TextInput label="Name" description="Optional, shown instead of the username." placeholder="Jane Doe" value={f.name} onChange={(e) => set("name", e.currentTarget.value)} />
         </Group>
         <Group grow align="flex-start">
-          <TextInput label="Email" description="Optional. Unique. They can sign in with it too." value={f.email} onChange={(e) => set("email", e.currentTarget.value)} />
+          <TextInput label="Email" description="Optional. Unique. They can sign in with it too." placeholder="jane@example.com" value={f.email} onChange={(e) => set("email", e.currentTarget.value)} />
           <PasswordInput
             label="Temporary password"
             description="8+ characters. They must change it at first sign-in."
+            placeholder="Generate or type one"
             value={f.password}
             onChange={(e) => set("password", e.currentTarget.value)}
             rightSection={
@@ -77,13 +80,14 @@ function AddUserModal({ opened, onClose }: { opened: boolean; onClose: () => voi
               {mp.write ? ", editing" : ", read only"}.
               {mp.approval_envs.length > 0 && ` Your approval requirement (${mp.approval_envs.join(", ")}) is inherited automatically.`}
             </Text>
-            <TagsInput label="Namespaces" description='Names, or * for all. Press Enter after each.' data={["*", ...(ns.data ?? [])]} value={f.namespaces} onChange={(v) => set("namespaces", v)} />
-            <TagsInput label="Environments" data={["*", ...(envs.data ?? [])]} value={f.environments} onChange={(v) => set("environments", v)} />
-            <TagsInput label="Can edit in namespaces" description="Read scope above is the default. Narrow it to allow editing only some." data={["*", ...(ns.data ?? [])]} value={f.edit_namespaces ?? f.namespaces} onChange={(v) => set("edit_namespaces", v)} />
-            <TagsInput label="Can edit in environments" description="Read scope above is the default. Needs 'Can edit flags'." data={["*", ...(envs.data ?? [])]} value={f.edit_environments ?? f.environments} onChange={(v) => set("edit_environments", v)} />
+            <TagsInput label="Namespaces" description="Names, or * for all." placeholder="Pick or type, then Enter" data={["*", ...(ns.data ?? [])]} value={f.namespaces} onChange={(v) => set("namespaces", v)} />
+            <TagsInput label="Environments" placeholder="Pick or type, then Enter" data={["*", ...(envs.data ?? [])]} value={f.environments} onChange={(v) => set("environments", v)} />
+            <TagsInput label="Can edit in namespaces" description="Read scope above is the default. Narrow it to allow editing only some." placeholder="Same as read scope" data={["*", ...(ns.data ?? [])]} value={f.edit_namespaces ?? f.namespaces} onChange={(v) => set("edit_namespaces", v)} />
+            <TagsInput label="Can edit in environments" description="Read scope above is the default. Needs 'Can edit flags'." placeholder="Same as read scope" data={["*", ...(envs.data ?? [])]} value={f.edit_environments ?? f.environments} onChange={(v) => set("edit_environments", v)} />
             <TagsInput
               label="Needs approval for"
               description="Promotions into these environments wait for another user's approval, and direct edits there are blocked."
+              placeholder="None"
               data={envs.data ?? []}
               value={Array.from(new Set([...f.approval_envs, ...mp.approval_envs]))}
               onChange={(v) => set("approval_envs", v)}
@@ -113,7 +117,13 @@ export default function Users() {
   const { user: me, isAdmin } = useAuth();
   const qc = useQueryClient();
   const [adding, a] = useDisclosure();
-  const q = useQuery({ queryKey: ["users"], queryFn: () => get<User[]>("/v1/users") });
+  const [search, setSearch] = useState("");
+  const [term] = useDebouncedValue(search.trim(), 300);
+  const [role, setRole] = useState("all");
+  const [sort, setSort] = useState("username");
+  const [perPage, setPerPage] = useState(25);
+  // searching, role filter, sorting and paging are done by the server
+  const q = usePaged<User>("users", "/v1/users", { q: term, role: role === "all" ? undefined : role, sort }, { perPage });
   const remove = useMutation({
     mutationFn: (name: string) => del(`/v1/users/${name}`),
     onSuccess: (_, name) => {
@@ -144,6 +154,38 @@ export default function Users() {
           Add user
         </Button>
       </Group>
+      <Group justify="space-between" gap="sm">
+        <Group gap="sm">
+          <TextInput w={{ base: "100%", sm: 300 }} placeholder="Search by username, name or email…" aria-label="Search users" leftSection={<IconSearch size={16} />} value={search} onChange={(e) => setSearch(e.currentTarget.value)} />
+          <SegmentedControl
+            aria-label="Role"
+            value={role}
+            onChange={setRole}
+            data={[
+              { value: "all", label: "All" },
+              { value: "user", label: "Users" },
+              { value: "admin", label: "Admins" },
+              { value: "super_admin", label: "Super admins" },
+            ]}
+          />
+        </Group>
+        <Select
+          w={200}
+          aria-label="Sort by"
+          allowDeselect={false}
+          data={[
+            { value: "username", label: "Username A–Z" },
+            { value: "-username", label: "Username Z–A" },
+            { value: "-created", label: "Newest first" },
+            { value: "created", label: "Oldest first" },
+            { value: "-last_login", label: "Last sign-in, recent" },
+            { value: "last_login", label: "Last sign-in, oldest" },
+          ]}
+          value={sort}
+          onChange={(v) => v && setSort(v)}
+        />
+      </Group>
+      <Card p={0} style={{ overflowX: "auto" }}>
       <Table highlightOnHover verticalSpacing="sm">
         <Table.Thead>
           <Table.Tr>
@@ -159,7 +201,7 @@ export default function Users() {
           </Table.Tr>
         </Table.Thead>
         <Table.Tbody>
-          {(q.data ?? []).map((u) => {
+          {(q.data?.items ?? []).map((u) => {
             const p = u.permissions;
             const deletable = (isAdmin || mp.delete_users) && u.id !== me!.id && u.role !== "super_admin";
             return (
@@ -259,6 +301,16 @@ export default function Users() {
           })}
         </Table.Tbody>
       </Table>
+      {q.isLoading && (
+        <Stack p="md" gap="sm">
+          {[0, 1, 2].map((i) => (
+            <Skeleton key={i} h={34} />
+          ))}
+        </Stack>
+      )}
+      {q.data?.total === 0 && <EmptyState icon={IconSearch} title="No users match" text="Try a different search or role." />}
+      </Card>
+      <Pager data={q.data} page={q.page} onPage={q.setPage} perPage={perPage} onPerPage={setPerPage} noun="users" />
       {a && <AddUserModal opened={adding} onClose={a.close} />}
     </Stack>
   );

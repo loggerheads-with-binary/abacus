@@ -211,7 +211,7 @@ export function StrategyEditor({ flag, value, onChange }: { flag: Flag; value: S
             <VariantSelect keys={keys} value={value.default} onChange={(d) => onChange({ ...value, default: d })} />
           </Group>
           <Group gap="xs" wrap="wrap" align="flex-end">
-            <TextInput label="Timezone" description="IANA name, e.g. Asia/Kolkata" w={220} value={value.timezone} onChange={(e) => onChange({ ...value, timezone: e.currentTarget.value })} />
+            <TextInput label="Timezone" description="IANA name" placeholder="Asia/Kolkata" w={220} value={value.timezone} onChange={(e) => onChange({ ...value, timezone: e.currentTarget.value })} />
             <MultiSelect label="Only on" placeholder="Every day" w={260} data={[...WEEKDAYS]} value={value.days} onChange={(days) => onChange({ ...value, days: days as Weekday[] })} />
           </Group>
           {value.from === value.to && (

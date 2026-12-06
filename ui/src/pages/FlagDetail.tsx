@@ -1,4 +1,5 @@
-import { Alert, Badge, Button, Code, Group, Loader, Stack, TagsInput, Tabs } from "@mantine/core";
+import { Alert, Badge, Button, Code, Group, Loader, Stack, TagsInput } from "@mantine/core";
+import { Tabs } from "../components/kit/Tabs";
 import { useDisclosure } from "@mantine/hooks";
 import { IconChecklist, IconGitMerge, IconHistory, IconListDetails, IconTrash } from "@tabler/icons-react";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
@@ -6,11 +7,12 @@ import { Link, useNavigate, useParams } from "react-router-dom";
 import { del, put } from "../api";
 import { useAuth } from "../auth";
 import { ConfigEditor } from "../components/ConfigEditor";
-import { EnvDot, PageHeader, TagBadge } from "../components/ui";
+import { EnvDot, PageHeader, StateBadge, TagBadge } from "../components/ui";
 import { AccessLog } from "../components/flag/AccessLog";
 import { FlagApprovals } from "../components/flag/FlagApprovals";
 import { HistoryTab } from "../components/flag/HistoryTab";
 import { PromoteModal } from "../components/PromoteModal";
+import { IconPicker } from "../components/FlagIcon";
 import { variantColor } from "../components/Split";
 import { useEnvDetails, useEnvironments, useFlag, useTags } from "../hooks";
 import { covers, notifyError, notifyOk, showValue } from "../util";
@@ -30,6 +32,14 @@ export default function FlagDetail() {
       void qc.invalidateQueries({ queryKey: ["tags"] });
     },
     onError: (e) => notifyError(e, "Could not save tags"),
+  });
+  const saveIcon = useMutation({
+    mutationFn: (icon: string | null) => put(`/v1/namespaces/${ns}/flags/${key}/icon`, { icon }),
+    onSuccess: () => {
+      void qc.invalidateQueries({ queryKey: ["flag", ns, key] });
+      void qc.invalidateQueries({ queryKey: ["flags", ns] });
+    },
+    onError: (e) => notifyError(e, "Could not save icon"),
   });
   const { user } = useAuth();
   const nav = useNavigate();
@@ -71,6 +81,7 @@ export default function FlagDetail() {
         }
         title={
           <Group gap="sm">
+            <IconPicker value={flag.icon} kind={flag.kind} disabled={!perms.write || !covers(perms.namespaces, ns) || !covers(perms.edit_namespaces, ns)} onChange={(i) => saveIcon.mutate(i)} />
             {flag.key}
             <Badge variant="light" color={flag.kind === "boolean" ? "brand" : "grape"} size="lg">
               {flag.kind === "boolean" ? "boolean" : "A/B/n"}
@@ -142,7 +153,7 @@ export default function FlagDetail() {
         <Tabs defaultValue={envList[0]} keepMounted={false}>
           <Tabs.List>
             {envList.map((e) => (
-              <Tabs.Tab key={e} value={e} leftSection={<EnvDot name={e} />} rightSection={environments[e] ? <Badge size="xs" variant="light" color="gray">v{environments[e].version}</Badge> : <Badge size="xs" variant="outline" color="gray">not set</Badge>}>
+              <Tabs.Tab key={e} value={e} leftSection={<EnvDot name={e} />} rightSection={environments[e] ? <Group gap={6} wrap="nowrap"><StateBadge state={environments[e].config.enabled ? "on" : "off"} size="sm" /><Badge size="xs" variant="light" color="gray">v{environments[e].version}</Badge></Group> : <StateBadge state="unset" size="sm" />}>
                 {e}
               </Tabs.Tab>
             ))}

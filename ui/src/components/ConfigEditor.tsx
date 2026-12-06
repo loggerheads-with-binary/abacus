@@ -1,4 +1,5 @@
-import { ActionIcon, Alert, Badge, Button, Code, Group, Paper, Select, Stack, Switch, Tabs, Text, Textarea, TextInput } from "@mantine/core";
+import { ActionIcon, Alert, Badge, Button, Code, Group, Paper, Select, Stack, Switch, Text, Textarea, TextInput } from "@mantine/core";
+import { Tabs } from "./kit/Tabs";
 import { IconAdjustments, IconDeviceFloppy, IconInfoCircle, IconLock, IconPlus, IconTrash, IconUserCheck } from "@tabler/icons-react";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { useState, type ReactNode } from "react";
@@ -91,6 +92,7 @@ export function ConfigEditor({ flag, env, existing, locked, extraTabs = [] }: Pr
     onSuccess: (r) => {
       notifyOk(`Saved ${env} (version ${r.version})`);
       void qc.invalidateQueries({ queryKey: ["flag", flag.namespace, flag.key] });
+      void qc.invalidateQueries({ queryKey: ["flags", flag.namespace] });
       void qc.invalidateQueries({ queryKey: ["flag-history", flag.namespace, flag.key] });
     },
     onError: (e) => notifyError(e, "Could not save"),
@@ -168,6 +170,7 @@ export function ConfigEditor({ flag, env, existing, locked, extraTabs = [] }: Pr
                     <Select
                       label="Off variant"
                       description={flag.kind === "boolean" ? "Defaults to false." : "Required."}
+                      placeholder="Select a variant"
                       w={220}
                       data={keys}
                       clearable={flag.kind === "boolean"}
@@ -176,7 +179,8 @@ export function ConfigEditor({ flag, env, existing, locked, extraTabs = [] }: Pr
                     />
                     <TextInput
                       label="Salt"
-                      description={`Change to reshuffle everyone. Default: ${flag.namespace}/${flag.key}`}
+                      description="Change to reshuffle everyone."
+                      placeholder={`${flag.namespace}/${flag.key}`}
                       w={320}
                       value={cfg.salt ?? ""}
                       onChange={(e) => setCfg({ ...cfg, salt: e.currentTarget.value || null })}

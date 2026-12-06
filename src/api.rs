@@ -524,6 +524,8 @@ struct FlagBody {
     /// Free-form labels; unknown names are created. Max 10.
     #[serde(default)]
     tags: Vec<String>,
+    /// Optional Tabler icon name; the UI picks a default by kind.
+    icon: Option<String>,
 }
 
 async fn create_flag(
@@ -554,6 +556,9 @@ async fn create_flag(
         }
     };
     let tags = tags::clean(&b.tags)?;
+    if b.icon.as_deref().is_some_and(|i| !valid_icon(i)) {
+        return Err(bad("icon must be 1-32 chars of a-z 0-9 -"));
+    }
     let c = db::connect(&s.db).await?;
     if let Some(id) = &b.schema_id {
         if b.kind != Kind::Multivariate {
@@ -581,8 +586,8 @@ async fn create_flag(
         .clone()
         .map_or(libsql::Value::Null, libsql::Value::Text);
     c.execute(
-        "INSERT INTO flags(namespace, flag_key, kind, description, variants, created_at, schema_id, created_by, updated_by) VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?8)",
-        params![ns.as_str(), b.key.as_str(), db::kind_str(b.kind), b.description.as_str(), serde_json::to_string(&variants)?, Utc::now().to_rfc3339(), b.schema_id.clone().map_or(libsql::Value::Null, libsql::Value::Text), owner],
+        "INSERT INTO flags(namespace, flag_key, kind, description, variants, created_at, schema_id, created_by, updated_by, icon) VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?8,?9)",
+        params![ns.as_str(), b.key.as_str(), db::kind_str(b.kind), b.description.as_str(), serde_json::to_string(&variants)?, Utc::now().to_rfc3339(), b.schema_id.clone().map_or(libsql::Value::Null, libsql::Value::Text), owner, b.icon.clone().map_or(libsql::Value::Null, libsql::Value::Text)],
     )
     .await?;
     tags::set(&c, &ns, &b.key, &tags, p.owner_id.as_deref()).await?;
@@ -608,10 +613,11 @@ async fn create_flag(
             kind: b.kind,
             description: b.description.clone(),
             variants: variants.clone(),
+            icon: b.icon.clone(),
         })
         .await;
     Ok(Json(
-        json!({ "namespace": ns, "key": b.key, "kind": b.kind, "description": b.description, "variants": variants, "schema_id": b.schema_id, "tags": tags }),
+        json!({ "namespace": ns, "key": b.key, "kind": b.kind, "description": b.description, "variants": variants, "schema_id": b.schema_id, "tags": tags, "icon": b.icon }),
     ))
 }
 
@@ -622,30 +628,176 @@ fn with_tags(f: &Flag, tags: Vec<String>) -> Value {
     v
 }
 
-async fn list_flags(State(s): State<AppState>, h: HeaderMap, Path(ns): Path<String>) -> R {
+#[derive(Deserialize, Default)]
+struct FlagListQ {
+    /// Environment that `state` and the `updated` sort refer to.
+    env: Option<String>,
+    /// on | off | unset (no config in `env`); needs `env`.
+    state: Option<String>,
+    /// Case-insensitive match on key, description and tags.
+    q: Option<String>,
+    kind: Option<String>,
+    /// Comma-separated tag names.
+    tags: Option<String>,
+    /// `any` (default) or `all` of `tags`.
+    tag_mode: Option<String>,
+    /// key (default) | -key | created | -created | updated | -updated
+    sort: Option<String>,
+    page: Option<i64>,
+    per_page: Option<i64>,
+}
+async fn list_flags(
+    State(s): State<AppState>,
+    h: HeaderMap,
+    Path(ns): Path<String>,
+    Query(f): Query<FlagListQ>,
+) -> R {
+    use libsql::Value as V;
     let p = authenticate(&s, &h).await?;
     forbid_unless(p.can_read(&ns, None))?;
+    if let Some(env) = f.env.as_deref() {
+        forbid_unless(p.can_read(&ns, Some(env)))?;
+    }
+    let mut args: Vec<V> = vec![V::Text(ns.clone())];
+    let mut w = String::from("f.namespace = ?");
+    match f.kind.as_deref() {
+        None | Some("") => {}
+        Some(k @ ("boolean" | "multivariate")) => {
+            w += " AND f.kind = ?";
+            args.push(V::Text(k.into()));
+        }
+        _ => return Err(bad("kind must be boolean or multivariate")),
+    }
+    if let Some(q) = f.q.as_deref().filter(|q| !q.trim().is_empty()) {
+        let pat = crate::paging::like(q);
+        w += " AND (lower(f.flag_key) LIKE ? ESCAPE '\\' OR lower(f.description) LIKE ? ESCAPE '\\' OR EXISTS (SELECT 1 FROM flag_tags t WHERE t.namespace = f.namespace AND t.flag_key = f.flag_key AND t.tag LIKE ? ESCAPE '\\'))";
+        args.extend([V::Text(pat.clone()), V::Text(pat.clone()), V::Text(pat)]);
+    }
+    let tag_list: Vec<String> = f
+        .tags
+        .as_deref()
+        .unwrap_or("")
+        .split(',')
+        .map(str::trim)
+        .filter(|t| !t.is_empty())
+        .map(String::from)
+        .collect();
+    if !tag_list.is_empty() {
+        let all = match f.tag_mode.as_deref() {
+            None | Some("any") => false,
+            Some("all") => true,
+            _ => return Err(bad("tag_mode must be any or all")),
+        };
+        let mut uniq = tag_list.clone();
+        uniq.sort();
+        uniq.dedup();
+        let n = uniq.len() as i64;
+        w += " AND (SELECT COUNT(DISTINCT t.tag) FROM flag_tags t WHERE t.namespace = f.namespace AND t.flag_key = f.flag_key AND t.tag IN (SELECT value FROM json_each(?))) ";
+        w += if all { "= ?" } else { ">= ?" };
+        args.push(V::Text(json!(uniq).to_string()));
+        args.push(V::Integer(if all { n } else { 1 }));
+    }
+    match (f.state.as_deref(), f.env.as_deref()) {
+        (None | Some(""), _) => {}
+        (Some(st @ ("on" | "off" | "unset")), Some(env)) => {
+            let cond = "SELECT 1 FROM flag_configs c WHERE c.namespace = f.namespace AND c.flag_key = f.flag_key AND c.env = ?";
+            match st {
+                "unset" => w += &format!(" AND NOT EXISTS ({cond})"),
+                _ => {
+                    w += &format!(
+                        " AND EXISTS ({cond} AND COALESCE(json_extract(c.config, '$.enabled'), 1) = {})",
+                        if st == "on" { 1 } else { 0 }
+                    )
+                }
+            }
+            args.push(V::Text(env.into()));
+        }
+        (Some("on" | "off" | "unset"), None) => return Err(bad("state needs env")),
+        _ => return Err(bad("state must be on, off or unset")),
+    }
+    // sort: the dashboard's "recently updated" is the last config change, in `env` when given, else anywhere
+    let sort = f.sort.as_deref().unwrap_or("key");
+    let (col, dir) = match sort.strip_prefix('-') {
+        Some(c) => (c, "DESC"),
+        None => (sort, "ASC"),
+    };
+    let mut order_args: Vec<V> = vec![];
+    let order = match col {
+        "key" => format!("f.flag_key {dir}"),
+        "created" => format!("f.created_at {dir}, f.flag_key ASC"),
+        "updated" => {
+            let mut e = String::new();
+            if let Some(env) = f.env.as_deref() {
+                e = " AND c.env = ?".into();
+                order_args.push(V::Text(env.into()));
+            }
+            format!(
+                "(SELECT MAX(c.updated_at) FROM flag_configs c WHERE c.namespace = f.namespace AND c.flag_key = f.flag_key{e}) {dir}, f.flag_key ASC"
+            )
+        }
+        _ => {
+            return Err(bad(
+                "sort must be key, created or updated, optionally prefixed with -",
+            ));
+        }
+    };
     let c = db::connect(&s.db).await?;
-    let mut rows = c
-        .query(
-            "SELECT flag_key FROM flags WHERE namespace = ?1 ORDER BY flag_key",
-            params![ns.as_str()],
-        )
-        .await?;
+    let paging = crate::paging::Paging::new(f.page, f.per_page);
+    let mut total = 0;
+    if paging.is_some() {
+        let mut r = c
+            .query(
+                &format!("SELECT COUNT(*) FROM flags f WHERE {w}"),
+                args.clone(),
+            )
+            .await?;
+        total = r.next().await?.map_or(Ok(0), |r| r.get::<i64>(0))?;
+    }
+    let mut sql = format!("SELECT f.flag_key FROM flags f WHERE {w} ORDER BY {order}");
+    let mut q_args = args.clone();
+    q_args.extend(order_args);
+    if let Some(pg) = &paging {
+        sql += " LIMIT ? OFFSET ?";
+        q_args.push(V::Integer(pg.per_page));
+        q_args.push(V::Integer(pg.offset()));
+    }
+    let mut rows = c.query(&sql, q_args).await?;
     let mut keys = vec![];
     while let Some(r) = rows.next().await? {
         keys.push(db::s(&r, 0)?);
     }
     let mut tagged = tags::for_namespace(&c, &ns).await?;
+    // per-environment on/off for the flags on this page, so the list can show it without a request per flag
+    let mut states: std::collections::HashMap<String, serde_json::Map<String, Value>> =
+        Default::default();
+    let mut rows = c
+        .query(
+            "SELECT flag_key, env, config FROM flag_configs WHERE namespace = ?1 AND flag_key IN (SELECT value FROM json_each(?2))",
+            params![ns.as_str(), json!(keys).to_string()],
+        )
+        .await?;
+    while let Some(r) = rows.next().await? {
+        let env = db::s(&r, 1)?;
+        if !p.can_read(&ns, Some(&env)) {
+            continue;
+        }
+        let cfg = serde_json::from_str::<Value>(&db::s(&r, 2)?)?;
+        let state = json!({ "enabled": cfg["enabled"].as_bool().unwrap_or(true), "strategy": cfg["strategy"]["type"] });
+        states.entry(db::s(&r, 0)?).or_default().insert(env, state);
+    }
     let mut out = vec![];
     for k in keys {
-        if let Some(f) = s.cache.flag(&s.db, &ns, &k).await? {
-            out.push(with_tags(&f, tagged.remove(&k).unwrap_or_default()));
+        if let Some(fl) = s.cache.flag(&s.db, &ns, &k).await? {
+            let mut v = with_tags(&fl, tagged.remove(&k).unwrap_or_default());
+            v["states"] = json!(states.remove(&k).unwrap_or_default());
+            out.push(v);
         }
     }
-    Ok(Json(json!(out)))
+    Ok(Json(match paging {
+        Some(pg) => pg.envelope(out, total),
+        None => json!(out),
+    }))
 }
-
 async fn get_flag(
     State(s): State<AppState>,
     h: HeaderMap,
@@ -1154,29 +1306,62 @@ struct AuditQ {
     flag: Option<String>,
     /// Only this environment's entries, plus the flag-wide ones that name no environment (create, delete).
     env: Option<String>,
+    /// Only this actor's entries.
+    actor: Option<String>,
+    /// Case-insensitive match on action, actor, namespace, flag and environment.
+    q: Option<String>,
+    /// -id (newest first, default) | id
+    sort: Option<String>,
+    /// Older, unpaged form: the newest N entries as a bare array.
     limit: Option<i64>,
+    page: Option<i64>,
+    per_page: Option<i64>,
 }
-
 async fn audit_log(State(s): State<AppState>, h: HeaderMap, Query(q): Query<AuditQ>) -> R {
     let p = authenticate(&s, &h).await?;
     match &q.namespace {
         Some(ns) => forbid_unless(p.can_read(ns, None))?,
         None => p.require_admin()?,
     }
+    let order = match q.sort.as_deref().unwrap_or("-id") {
+        "-id" => "DESC",
+        "id" => "ASC",
+        _ => return Err(bad("sort must be id or -id")),
+    };
     let c = db::connect(&s.db).await?;
-    let limit = q.limit.unwrap_or(100).clamp(1, 1000);
+    let paging = crate::paging::Paging::new(q.page, q.per_page);
+    let opt = |o: &Option<String>| {
+        o.clone()
+            .filter(|x| !x.is_empty())
+            .map_or(libsql::Value::Null, libsql::Value::Text)
+    };
+    let filter = "FROM audit_log
+             WHERE (?1 IS NULL OR namespace = ?1) AND (?2 IS NULL OR flag = ?2) AND (?3 IS NULL OR env = ?3 OR env IS NULL)
+               AND (?4 IS NULL OR actor = ?4)
+               AND lower(action || ' ' || actor || ' ' || coalesce(namespace, '') || ' ' || coalesce(flag, '') || ' ' || coalesce(env, '')) LIKE ?5 ESCAPE '\\'";
+    let pat = crate::paging::like(q.q.as_deref().unwrap_or(""));
+    let args = || {
+        params![
+            opt(&q.namespace),
+            opt(&q.flag),
+            opt(&q.env),
+            opt(&q.actor),
+            pat.as_str()
+        ]
+    };
+    let mut total = 0;
+    if paging.is_some() {
+        let mut r = c
+            .query(&format!("SELECT COUNT(*) {filter}"), args())
+            .await?;
+        total = r.next().await?.map_or(Ok(0), |r| r.get::<i64>(0))?;
+    }
+    let page_sql = match &paging {
+        Some(pg) => format!(" LIMIT {} OFFSET {}", pg.per_page, pg.offset()),
+        None => format!(" LIMIT {}", q.limit.unwrap_or(100).clamp(1, 1000)),
+    };
     let mut rows = c
-        .query(
-            "SELECT id, ts, actor, action, namespace, flag, env, old_value, new_value FROM audit_log
-             WHERE (?1 IS NULL OR namespace = ?1) AND (?3 IS NULL OR flag = ?3) AND (?4 IS NULL OR env = ?4 OR env IS NULL)
-             ORDER BY id DESC LIMIT ?2",
-            params![
-                q.namespace.clone().map_or(libsql::Value::Null, libsql::Value::Text),
-                limit,
-                q.flag.clone().map_or(libsql::Value::Null, libsql::Value::Text),
-                q.env.clone().map_or(libsql::Value::Null, libsql::Value::Text)
-            ],
-        )
+        .query(&format!("SELECT id, ts, actor, action, namespace, flag, env, old_value, new_value {filter} ORDER BY id {order}{page_sql}"), args())
         .await?;
     let parse = |o: Option<String>| o.and_then(|s| serde_json::from_str::<Value>(&s).ok());
     let mut out = vec![];
@@ -1187,9 +1372,11 @@ async fn audit_log(State(s): State<AppState>, h: HeaderMap, Query(q): Query<Audi
             "old": parse(db::opt(&r, 7)), "new": parse(db::opt(&r, 8)),
         }));
     }
-    Ok(Json(json!(out)))
+    Ok(Json(match paging {
+        Some(pg) => pg.envelope(out, total),
+        None => json!(out),
+    }))
 }
-
 /// The spec compiled into the binary, with this deployment's public API URL as its server, so
 /// "try it" calls the right host wherever the API is deployed.
 async fn openapi_spec() -> impl axum::response::IntoResponse {

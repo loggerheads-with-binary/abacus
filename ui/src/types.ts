@@ -44,6 +44,10 @@ export interface Flag {
   description: string;
   variants: Variant[];
   tags: string[];
+  /** Tabler icon name chosen by the user; null = default for the kind. */
+  icon?: string | null;
+  /** List response only: per environment the caller can read, whether the flag is on. Missing env = no config yet. */
+  states?: Record<string, { enabled: boolean; strategy: string }>;
 }
 /** A label for flags. `color` is '#rrggbb', or null for an automatic colour. */
 export interface Tag {
@@ -294,4 +298,12 @@ export interface QueryResult {
   scanned: number;
   scan_limit: number;
   windowed: boolean;
+}
+/** One page from a list endpoint called with `per_page`. */
+export interface Paged<T> {
+  items: T[];
+  total: number;
+  page: number;
+  per_page: number;
+  pages: number;
 }

@@ -1,29 +1,21 @@
-import { Badge, Box, Center, FileInput, Group, Stack, Text, ThemeIcon, Title } from "@mantine/core";
+import { Badge, Box, Center, FileInput, Group, Stack, Text, Title } from "@mantine/core";
 import { IconUpload, type Icon } from "@tabler/icons-react";
-import { useId, type ReactNode } from "react";
+import type { ReactNode } from "react";
 import { useEnvDetails, useTags } from "../hooks";
 import { autoTagColor, notifyError, readableText } from "../util";
 
-/** Abacus mark: three rods with beads, on the brand gradient. */
+/** Abacus mark: three rods with brass beads on a forest tile. */
 export function Logo({ size = 32 }: { size?: number }) {
-  // unique id per instance: a gradient defined inside a display:none copy would otherwise break every other copy
-  const gid = `abg-${useId().replace(/:/g, "")}`;
   return (
-    <svg width={size} height={size} viewBox="0 0 32 32" aria-hidden>
-      <defs>
-        <linearGradient id={gid} x1="0" y1="0" x2="1" y2="1">
-          <stop offset="0" stopColor="#6f58f0" />
-          <stop offset="0.55" stopColor="#9a5cf5" />
-          <stop offset="1" stopColor="#c158e6" />
-        </linearGradient>
-      </defs>
-      <rect width="32" height="32" rx="9" fill={`url(#${gid})`} />
-      <g stroke="#fff" strokeOpacity=".55" strokeWidth="1.4" strokeLinecap="round">
+    <svg width={size} height={size} viewBox="0 0 32 32" aria-hidden className="ab-logo">
+      <rect width="32" height="32" rx="9" fill="#2c4a39" />
+      <rect x=".5" y=".5" width="31" height="31" rx="8.5" fill="none" stroke="#e9dfc4" strokeOpacity=".18" />
+      <g stroke="#e9dfc4" strokeOpacity=".4" strokeWidth="1.2" strokeLinecap="round">
         <line x1="6" y1="10" x2="26" y2="10" />
         <line x1="6" y1="16" x2="26" y2="16" />
         <line x1="6" y1="22" x2="26" y2="22" />
       </g>
-      <g fill="#fff">
+      <g fill="#d9b869">
         <circle cx="10" cy="10" r="2.6" />
         <circle cx="16" cy="10" r="2.6" />
         <circle cx="21" cy="16" r="2.6" />
@@ -33,29 +25,25 @@ export function Logo({ size = 32 }: { size?: number }) {
     </svg>
   );
 }
-
-export function Brand({ size = 30 }: { size?: number }) {
+export function Brand({ size = 30, hideName = false }: { size?: number; hideName?: boolean }) {
   return (
     <Group gap={10} wrap="nowrap">
       <Logo size={size} />
-      <Text fw={800} size="lg" style={{ letterSpacing: "-0.02em" }}>
-        abacus
-      </Text>
+      {!hideName && <span className="ab-wordmark">abacus</span>}
     </Group>
   );
 }
-
 /** Consistent page title block with optional breadcrumb and actions. */
 export function PageHeader({ title, description, actions, crumb }: { title: ReactNode; description?: ReactNode; actions?: ReactNode; crumb?: ReactNode }) {
   return (
     <Group justify="space-between" align="flex-end" wrap="wrap" gap="md">
       <Stack gap={2}>
         {crumb && (
-          <Text size="xs" c="dimmed" fw={500}>
+          <Text size="xs" c="dimmed" fw={500} className="ab-eyebrow">
             {crumb}
           </Text>
         )}
-        <Title order={2} style={{ letterSpacing: "-0.02em" }}>
+        <Title order={2} className="ab-page-title">
           {title}
         </Title>
         {description && (
@@ -73,11 +61,11 @@ export function PageHeader({ title, description, actions, crumb }: { title: Reac
 export function EmptyState({ icon: I, title, text, action }: { icon: Icon; title: string; text?: ReactNode; action?: ReactNode }) {
   return (
     <Center py={48}>
-      <Stack align="center" gap="xs" maw={380} ta="center">
-        <ThemeIcon size={54} radius="xl" variant="light" color="brand">
-          <I size={28} stroke={1.5} />
-        </ThemeIcon>
-        <Text fw={700} size="lg" mt={4}>
+      <Stack align="center" gap="xs" maw={400} ta="center">
+        <span className="ab-empty-icon">
+          <I size={26} stroke={1.4} />
+        </span>
+        <Text className="ab-serif" fw={500} size="xl" mt={8}>
           {title}
         </Text>
         {text && (
@@ -91,6 +79,17 @@ export function EmptyState({ icon: I, title, text, action }: { icon: Icon; title
   );
 }
 
+export type FlagState = "on" | "off" | "unset";
+/** On / Off / Not set pill. The dot and the label both carry the state, so it never relies on colour alone. */
+export function StateBadge({ state, detail, size = "md" }: { state: FlagState; detail?: string; size?: "sm" | "md" }) {
+  return (
+    <span className="ab-state" data-state={state} data-size={size}>
+      <span className="ab-state-dot" aria-hidden />
+      {state === "on" ? "On" : state === "off" ? "Off" : "Not set"}
+      {detail && <span className="ab-state-detail">· {detail}</span>}
+    </span>
+  );
+}
 const envPalette = ["teal", "blue", "yellow", "orange", "grape", "cyan", "pink"];
 /** Automatic colour for an environment name; prod is always red so it looks dangerous. */
 export function autoEnvColor(name: string) {

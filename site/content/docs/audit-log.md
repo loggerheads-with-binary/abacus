@@ -3,7 +3,7 @@ title: Audit log
 description: What is recorded, the action names, how to query the log, and who may read it.
 ---
 
-Every state change in abacus writes an audit entry in the same transaction as the change: who did it, what, where, and the old and new values. The log is append-only from the application's point of view; there is no endpoint to edit or delete entries.
+Every state change in abacus writes an audit entry in the same transaction as the change: who did it, what, where, and the old and new values. The log is append-only from the application's point of view: no endpoint edits entries. The super admin can delete entries older than a chosen number of days (at least 7) from the System page's maintenance tab, or with `POST /v1/system/audit-log/truncate`. Each truncation writes its own `system.audit_log.truncate` entry.
 
 ## Querying
 

@@ -27,6 +27,7 @@ pub fn routes() -> Router<AppState> {
         .route("/v1/tags", get(list))
         .route("/v1/tags/:name", put(upsert))
         .route("/v1/namespaces/:ns/flags/:key/tags", put(set_flag_tags))
+        .route("/v1/namespaces/:ns/flags/:key/icon", put(set_flag_icon))
 }
 
 /// Sorted, deduplicated, validated tag names.
@@ -235,6 +236,61 @@ async fn set_flag_tags(
     Ok(Json(json!({ "tags": tags })))
 }
 
+#[derive(Deserialize)]
+struct SetIcon {
+    /// null resets to the default for the flag's kind.
+    icon: Option<String>,
+}
+async fn set_flag_icon(
+    State(s): State<AppState>,
+    h: HeaderMap,
+    Path((ns, key)): Path<(String, String)>,
+    Json(b): Json<SetIcon>,
+) -> R {
+    let p = authenticate(&s, &h).await?;
+    if !p.can_write(&ns, None) {
+        return Err(AppError::Forbidden);
+    }
+    if b.icon
+        .as_deref()
+        .is_some_and(|i| !crate::model::valid_icon(i))
+    {
+        return Err(AppError::BadRequest(
+            "icon must be 1-32 chars of a-z 0-9 -".into(),
+        ));
+    }
+    let c = db::connect(&s.db).await?;
+    let Some(mut flag) = db::get_flag(&c, &ns, &key).await? else {
+        return Err(AppError::NotFound("flag not found".into()));
+    };
+    c.execute(
+        "UPDATE flags SET icon = ?1 WHERE namespace = ?2 AND flag_key = ?3",
+        params![
+            b.icon
+                .clone()
+                .map_or(libsql::Value::Null, libsql::Value::Text),
+            ns.as_str(),
+            key.as_str()
+        ],
+    )
+    .await?;
+    db::audit(
+        &c,
+        &p.actor,
+        "flag.icon",
+        Target {
+            ns: Some(&ns),
+            flag: Some(&key),
+            env: None,
+        },
+        Some(&json!(flag.icon)),
+        Some(&json!(b.icon)),
+    )
+    .await?;
+    flag.icon = b.icon.clone();
+    s.cache.put_flag(&flag).await;
+    Ok(Json(json!({ "icon": b.icon })))
+}
 #[cfg(test)]
 mod tests {
     use super::*;

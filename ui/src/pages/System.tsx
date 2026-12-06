@@ -1,4 +1,5 @@
-import { Alert, Button, Card, Checkbox, FileInput, Group, JsonInput, NumberInput, Stack, Switch, Table, Tabs, Text, Textarea, TextInput, TagsInput, Title, Badge, ActionIcon, Modal, Code } from "@mantine/core";
+import { Alert, Button, Card, Checkbox, FileInput, Group, JsonInput, NumberInput, Stack, Switch, Table, Text, Textarea, TextInput, TagsInput, Title, Badge, ActionIcon, Modal, Code } from "@mantine/core";
+import { Tabs } from "../components/kit/Tabs";
 import { useDisclosure } from "@mantine/hooks";
 import { IconDownload, IconEdit, IconMail, IconPlus, IconTrash, IconUpload } from "@tabler/icons-react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
@@ -34,7 +35,7 @@ function Email() {
         <Title order={4}>Diagnostic test email</Title>
         <Text size="sm" c="dimmed">Sends a test message through the configured transport and shows the transport's own error if it fails.</Text>
         <Group align="flex-end">
-          <TextInput label="Send to" w={320} value={to} onChange={(e) => setTo(e.currentTarget.value)} />
+          <TextInput label="Send to" placeholder="you@example.com" w={320} value={to} onChange={(e) => setTo(e.currentTarget.value)} />
           <Button leftSection={<IconMail size={16} />} loading={m.isPending} disabled={!to} onClick={() => m.mutate()}>Send test email</Button>
         </Group>
       </Stack>
@@ -227,21 +228,22 @@ function Data() {
   );
 }
 
-function AccessLog() {
+/** Deletes rows older than the days to keep. `min` is the fewest days the server accepts for this log. */
+function Truncate({ log, path, min, note }: { log: string; path: string; min: number; note: string }) {
   const [days, setDays] = useState<number>(30);
   const m = useMutation({
-    mutationFn: () => post<{ deleted: number }>("/v1/system/access-log/truncate", { keep_days: days }),
-    onSuccess: (r) => notifyOk(`${r.deleted} access-log rows deleted.`),
+    mutationFn: () => post<{ deleted: number }>(path, { keep_days: days }),
+    onSuccess: (r) => notifyOk(`${r.deleted} ${log} rows deleted.`),
     onError: (e) => notifyError(e, "Could not truncate"),
   });
   return (
     <Card padding="md">
       <Stack>
-        <Title order={4}>Truncate access log</Title>
-        <Text size="sm" c="dimmed">Deletes access-log rows older than the number of days to keep. 0 empties the log. This cannot be undone.</Text>
+        <Title order={4}>Truncate {log}</Title>
+        <Text size="sm" c="dimmed">{note}</Text>
         <Group align="flex-end">
-          <NumberInput label="Days to keep" w={160} min={0} max={3650} value={days} onChange={(v) => setDays(Number(v) || 0)} />
-          <Button color="red" leftSection={<IconTrash size={16} />} loading={m.isPending} onClick={() => window.confirm(days === 0 ? "Delete the entire access log?" : `Delete access-log rows older than ${days} days?`) && m.mutate()}>Truncate</Button>
+          <NumberInput label="Days to keep" w={160} min={min} max={3650} value={days} onChange={(v) => setDays(Number(v) || 0)} />
+          <Button color="red" leftSection={<IconTrash size={16} />} disabled={days < min} loading={m.isPending} onClick={() => window.confirm(days === 0 ? `Delete the entire ${log}?` : `Delete ${log} rows older than ${days} days?`) && m.mutate()}>Truncate</Button>
         </Group>
       </Stack>
     </Card>
@@ -267,10 +269,10 @@ function SchemaModal({ schema, opened, onClose }: { schema: JsonSchemaDoc | null
   return (
     <Modal opened={opened} onClose={onClose} title={schema ? "Edit JSON Schema" : "New JSON Schema"} size="lg">
       <Stack>
-        <TextInput label="Name" value={name} onChange={(e) => setName(e.currentTarget.value)} data-autofocus />
-        <Textarea label="Description" autosize minRows={2} value={description} onChange={(e) => setDescription(e.currentTarget.value)} />
+        <TextInput label="Name" placeholder="checkout-banner" value={name} onChange={(e) => setName(e.currentTarget.value)} data-autofocus />
+        <Textarea label="Description" placeholder="What values this schema accepts" autosize minRows={2} value={description} onChange={(e) => setDescription(e.currentTarget.value)} />
         <SchemaFile onLoad={(sc, n) => { setText(JSON.stringify(sc, null, 2)); if (!name.trim()) setName(n); }} />
-        <JsonInput label="Schema" formatOnBlur autosize minRows={8} maxRows={20} validationError="Invalid JSON" value={text} onChange={setText} styles={{ input: { fontFamily: "monospace" } }} />
+        <JsonInput label="Schema" placeholder={'{ "type": "object" }'} formatOnBlur autosize minRows={8} maxRows={20} validationError="Invalid JSON" value={text} onChange={setText} styles={{ input: { fontFamily: "monospace" } }} />
         <Group justify="flex-end">
           <Button variant="subtle" onClick={onClose}>Cancel</Button>
           <Button loading={m.isPending} disabled={!name.trim()} onClick={() => m.mutate()}>Save</Button>
@@ -401,7 +403,7 @@ function ProxyHops() {
   );
 }
 export default function System() {
-  const { isAdmin } = useAuth();
+  const { isAdmin, user } = useAuth();
   if (!isAdmin) return <Text>Admins only.</Text>;
   return (
     <Stack>
@@ -426,7 +428,8 @@ export default function System() {
           <Stack>
             <ProxyHops />
             <Email />
-            <AccessLog />
+            <Truncate log="access log" path="/v1/system/access-log/truncate" min={0} note="Deletes access-log rows older than the number of days to keep. 0 empties the log. This cannot be undone." />
+            {user?.role === "super_admin" && <Truncate log="audit log" path="/v1/system/audit-log/truncate" min={7} note="Deletes audit entries older than the number of days to keep. The last 7 days are always kept. This cannot be undone." />}
           </Stack>
         </Tabs.Panel>
       </Tabs>

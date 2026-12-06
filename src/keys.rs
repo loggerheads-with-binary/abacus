@@ -16,7 +16,7 @@ use crate::{
 };
 use axum::{
     Json, Router,
-    extract::{Path, State},
+    extract::{Path, Query, State},
     http::HeaderMap,
     routing::{delete, post},
 };
@@ -276,21 +276,87 @@ async fn changed(
     )
     .await;
 }
-async fn list_keys(State(s): State<AppState>, h: HeaderMap) -> R {
+#[derive(Deserialize, Default)]
+struct ListQ {
+    /// service | user | client | generator; absent = any
+    kind: Option<String>,
+    /// active (default) | expired | revoked | all
+    status: Option<String>,
+    /// case-insensitive match on name, owner, namespaces and environments
+    q: Option<String>,
+    /// created | -created (default) | name | -name | expires | -expires (never-expiring keys last, or first when reversed)
+    sort: Option<String>,
+    page: Option<i64>,
+    per_page: Option<i64>,
+}
+async fn list_keys(State(s): State<AppState>, h: HeaderMap, Query(f): Query<ListQ>) -> R {
     let p = authenticate(&s, &h).await?;
     let me = p.user()?;
+    let kind = f.kind.unwrap_or_default();
+    if !["", "service", "user", "client", "generator"].contains(&kind.as_str()) {
+        return Err(bad("kind must be service, user, client or generator"));
+    }
+    let status = f.status.unwrap_or_else(|| "active".into());
+    if !["active", "expired", "revoked", "all"].contains(&status.as_str()) {
+        return Err(bad("status must be active, expired, revoked or all"));
+    }
+    // LIKE wildcards in the search text are matched literally
+    let pat = crate::paging::like(&f.q.unwrap_or_default());
+    let order = match f.sort.as_deref().unwrap_or("-created") {
+        "created" => "k.created_at ASC",
+        "-created" => "k.created_at DESC",
+        "name" => "lower(k.name) ASC, k.created_at DESC",
+        "-name" => "lower(k.name) DESC, k.created_at DESC",
+        "expires" => "k.expires_at IS NULL, k.expires_at ASC, k.created_at DESC",
+        "-expires" => "k.expires_at IS NULL DESC, k.expires_at DESC, k.created_at DESC",
+        _ => {
+            return Err(bad(
+                "sort must be created, name or expires, optionally prefixed with -",
+            ));
+        }
+    };
+    let paging = crate::paging::Paging::new(f.page, f.per_page);
     let c = db::connect(&s.db).await?;
     // admins see every key, everyone else the keys they created. Minted access keys are not listed.
+    let now = now_ms();
+    let filter = "FROM api_keys k LEFT JOIN users u ON u.id = k.created_by
+             WHERE k.kind != 'access' AND (?1 OR k.created_by = ?2)
+               AND (?3 = '' OR k.kind = ?3)
+               AND (?4 = 'all'
+                    OR (?4 = 'revoked' AND k.revoked = 1)
+                    OR (?4 = 'expired' AND k.revoked = 0 AND k.expires_at IS NOT NULL AND k.expires_at <= ?5)
+                    OR (?4 = 'active' AND k.revoked = 0 AND (k.expires_at IS NULL OR k.expires_at > ?5)))
+               AND lower(k.name || ' ' || coalesce(u.username, '') || ' ' || k.namespaces || ' ' || k.environments) LIKE ?6 ESCAPE '\\'";
+    let args = || {
+        params![
+            p.admin as i64,
+            me.id.as_str(),
+            kind.as_str(),
+            status.as_str(),
+            now.clone(),
+            pat.as_str()
+        ]
+    };
+    let mut total = 0;
+    if paging.is_some() {
+        let mut r = c
+            .query(&format!("SELECT COUNT(*) {filter}"), args())
+            .await?;
+        total = r.next().await?.map_or(Ok(0), |r| r.get::<i64>(0))?;
+    }
+    let page_sql = paging.map_or(String::new(), |pg| {
+        format!(" LIMIT {} OFFSET {}", pg.per_page, pg.offset())
+    });
     let mut rows = c
         .query(
-            "SELECT k.id, k.name, k.role, k.namespaces, k.environments, k.approval_envs, k.revoked, k.created_at, u.username, k.edit_namespaces, k.edit_environments,
-                    k.kind, k.expires_at, k.default_namespace, k.default_environment, k.tags, k.allowed_ips
-             FROM api_keys k LEFT JOIN users u ON u.id = k.created_by
-             WHERE k.kind != 'access' AND (?1 OR k.created_by = ?2) ORDER BY k.created_at DESC",
-            params![p.admin as i64, me.id.as_str()],
+            &format!(
+                "SELECT k.id, k.name, k.role, k.namespaces, k.environments, k.approval_envs, k.revoked, k.created_at, u.username, k.edit_namespaces, k.edit_environments,
+                        k.kind, k.expires_at, k.default_namespace, k.default_environment, k.tags, k.allowed_ips
+                 {filter} ORDER BY {order}{page_sql}"
+            ),
+            args(),
         )
         .await?;
-    let now = now_ms();
     let mut out = vec![];
     while let Some(r) = rows.next().await? {
         let expires_at = db::opt(&r, 12);
@@ -308,7 +374,10 @@ async fn list_keys(State(s): State<AppState>, h: HeaderMap) -> R {
             "allowed_ips": serde_json::from_str::<serde_json::Value>(&db::s(&r, 16)?)?,
         }));
     }
-    Ok(Json(json!(out)))
+    Ok(Json(match paging {
+        Some(pg) => pg.envelope(out, total),
+        None => json!(out),
+    }))
 }
 /// (name, owner, kind) of a key the caller may manage: their own, or any for admins. Minted access keys are not manageable.
 async fn managed(

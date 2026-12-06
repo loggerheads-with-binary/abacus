@@ -1,4 +1,4 @@
-//! Admin-only operations: diagnostic email, per-kind data export/import, and access-log truncation.
+//! Admin-only operations: diagnostic email, per-kind data export/import, and access-log and audit-log truncation.
 //! Export/import is table-driven: each kind is a list of tables, rows travel as JSON objects keyed by column name,
 //! and import upserts by primary key inside one transaction. The access log is deliberately not exportable.
 //! Not carried over: sessions, passkeys (bound to this host's WebAuthn origin) and login challenges.
@@ -31,6 +31,7 @@ pub fn routes() -> Router<AppState> {
             post(import).layer(DefaultBodyLimit::max(64 << 20)),
         )
         .route("/v1/system/access-log/truncate", post(truncate))
+        .route("/v1/system/audit-log/truncate", post(truncate_audit))
 }
 
 /// What the server sees of this very request, for working out `ABACUS_TRUSTED_PROXY_HOPS` (the dashboard compares it
@@ -334,6 +335,50 @@ async fn truncate(State(s): State<AppState>, h: HeaderMap, Json(b): Json<Truncat
         &c,
         &p.actor,
         "system.access_log.truncate",
+        Target::default(),
+        None,
+        Some(&json!({ "keep_days": b.keep_days, "deleted": deleted })),
+    )
+    .await?;
+    Ok(Json(json!({ "deleted": deleted, "kept_since": cutoff })))
+}
+
+/// The audit trail always keeps at least this many days, whatever the request asks for.
+const AUDIT_MIN_KEEP_DAYS: i64 = 7;
+
+#[derive(Deserialize)]
+struct TruncateAudit {
+    /// Rows from the last N days stay; at least 7.
+    keep_days: i64,
+}
+
+async fn truncate_audit(
+    State(s): State<AppState>,
+    h: HeaderMap,
+    Json(b): Json<TruncateAudit>,
+) -> R {
+    let p = authenticate(&s, &h).await?;
+    if p.user()?.role != "super_admin" {
+        return Err(AppError::Denied(
+            "only the super admin can truncate the audit log".into(),
+        ));
+    }
+    if !(AUDIT_MIN_KEEP_DAYS..=3650).contains(&b.keep_days) {
+        return Err(bad("keep_days must be 7 to 3650 for the audit log"));
+    }
+    let c = db::connect(&s.db).await?;
+    let cutoff = ts(Utc::now() - Duration::days(b.keep_days));
+    // audit_log.ts comes from to_rfc3339 (offset, varying fraction digits), so compare instants, not strings
+    let deleted = c
+        .execute(
+            "DELETE FROM audit_log WHERE julianday(ts) < julianday(?1)",
+            params![cutoff.as_str()],
+        )
+        .await?;
+    db::audit(
+        &c,
+        &p.actor,
+        "system.audit_log.truncate",
         Target::default(),
         None,
         Some(&json!({ "keep_days": b.keep_days, "deleted": deleted })),

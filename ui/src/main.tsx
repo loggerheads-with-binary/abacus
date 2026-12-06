@@ -1,5 +1,9 @@
+import "@fontsource-variable/fraunces";
+import "@fontsource-variable/inter";
 import "@mantine/core/styles.css";
 import "@mantine/notifications/styles.css";
+import "./styles/tokens.css";
+import "json-diff-kit/dist/viewer.css";
 import "./styles.css";
 import { MantineProvider } from "@mantine/core";
 import { Notifications } from "@mantine/notifications";
@@ -11,14 +15,25 @@ import App from "./App";
 import { AuthProvider } from "./auth";
 import { loadConfig } from "./config";
 import { NsProvider } from "./ns";
-import { theme } from "./theme";
+import { theme, cssVariablesResolver } from "./theme";
+import { ThemeProvider, useTheme } from "./theme/ThemeProvider";
 
+/** Mantine follows our ThemeProvider (single source of truth for light/dark). */
+function Mantine({ children }: { children: React.ReactNode }) {
+  const { theme: scheme } = useTheme();
+  return (
+    <MantineProvider theme={theme} cssVariablesResolver={cssVariablesResolver} forceColorScheme={scheme}>
+      {children}
+    </MantineProvider>
+  );
+}
 const qc = new QueryClient({ defaultOptions: { queries: { retry: false, refetchOnWindowFocus: false } } });
 
 void loadConfig().then(() => {
   ReactDOM.createRoot(document.getElementById("root")!).render(
     <React.StrictMode>
-      <MantineProvider theme={theme} defaultColorScheme="auto">
+      <ThemeProvider>
+        <Mantine>
         <Notifications position="top-right" />
         <QueryClientProvider client={qc}>
           <BrowserRouter>
@@ -29,7 +44,8 @@ void loadConfig().then(() => {
             </AuthProvider>
           </BrowserRouter>
         </QueryClientProvider>
-      </MantineProvider>
+      </Mantine>
+        </ThemeProvider>
     </React.StrictMode>,
   );
 });

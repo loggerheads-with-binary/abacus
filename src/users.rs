@@ -15,7 +15,7 @@ use argon2::{
 };
 use axum::{
     Json, Router,
-    extract::{Path, State},
+    extract::{Path, Query, State},
     http::HeaderMap,
     routing::{delete, get, patch, post},
 };
@@ -571,14 +571,44 @@ async fn forgot_password(State(s): State<AppState>, Json(b): Json<Forgot>) -> R 
     Ok(Json(json!({ "ok": true, "message": REPLY })))
 }
 
-async fn list_users(State(s): State<AppState>, h: HeaderMap) -> R {
+#[derive(Deserialize)]
+struct ListQ {
+    /// Case-insensitive match on username, name and email.
+    q: Option<String>,
+    /// user | admin | super_admin
+    role: Option<String>,
+    /// username (default) | -username | created | -created | last_login | -last_login
+    sort: Option<String>,
+    page: Option<i64>,
+    per_page: Option<i64>,
+}
+
+async fn list_users(State(s): State<AppState>, h: HeaderMap, Query(f): Query<ListQ>) -> R {
     let p = authenticate(&s, &h).await?;
     let me = p.user()?;
+    let role = f.role.unwrap_or_default();
+    if !["", "user", "admin", "super_admin"].contains(&role.as_str()) {
+        return Err(bad("role must be user, admin or super_admin"));
+    }
+    let order = match f.sort.as_deref().unwrap_or("username") {
+        "username" => "username ASC",
+        "-username" => "username DESC",
+        "created" => "created_at ASC, username ASC",
+        "-created" => "created_at DESC, username ASC",
+        "last_login" => "last_login_at IS NULL, last_login_at ASC, username ASC",
+        "-last_login" => "last_login_at IS NULL DESC, last_login_at DESC, username ASC",
+        _ => {
+            return Err(bad(
+                "sort must be username, created or last_login, optionally prefixed with -",
+            ));
+        }
+    };
+    let pat = crate::paging::like(f.q.as_deref().unwrap_or(""));
     let c = db::connect(&s.db).await?;
     let mut rows = c
         .query(
-            &format!("SELECT {USER_COLS} FROM users ORDER BY username"),
-            (),
+            &format!("SELECT {USER_COLS} FROM users WHERE (?1 = '' OR role = ?1) AND lower(username || ' ' || coalesce(name, '') || ' ' || coalesce(email, '')) LIKE ?2 ESCAPE '\\' ORDER BY {order}"),
+            params![role.as_str(), pat.as_str()],
         )
         .await?;
     let manager = p.admin || p.perms.add_users || p.perms.delete_users;
@@ -589,7 +619,10 @@ async fn list_users(State(s): State<AppState>, h: HeaderMap) -> R {
             out.push(u.to_json());
         }
     }
-    Ok(Json(json!(out)))
+    Ok(Json(match crate::paging::Paging::new(f.page, f.per_page) {
+        Some(pg) => pg.slice(out),
+        None => json!(out),
+    }))
 }
 
 async fn delete_user(State(s): State<AppState>, h: HeaderMap, Path(name): Path<String>) -> R {

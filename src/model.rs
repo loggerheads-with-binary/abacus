@@ -23,6 +23,9 @@ pub struct Flag {
     pub kind: Kind,
     pub description: String,
     pub variants: Vec<Variant>,
+    /// Tabler icon name chosen by the user; None = default for the kind.
+    #[serde(default)]
+    pub icon: Option<String>,
 }
 
 pub fn boolean_variants() -> Vec<Variant> {
@@ -277,5 +280,22 @@ impl EnvConfig {
             }
         }
         Ok(())
+    }
+}
+
+/// Icon names are kebab-case identifiers; the UI ignores names it does not know.
+pub fn valid_icon(s: &str) -> bool {
+    (1..=32).contains(&s.len())
+        && s.bytes()
+            .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-')
+}
+#[cfg(test)]
+mod icon_tests {
+    #[test]
+    fn icon_names_are_checked() {
+        assert!(super::valid_icon("shopping-cart"));
+        for bad in ["", "Rocket", "a b", &"x".repeat(33)] {
+            assert!(!super::valid_icon(bad), "{bad}");
+        }
     }
 }

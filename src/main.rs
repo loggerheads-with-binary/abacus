@@ -12,6 +12,7 @@ mod keys;
 mod mail;
 mod model;
 mod notice;
+mod paging;
 mod passkeys;
 mod schemas;
 mod system;

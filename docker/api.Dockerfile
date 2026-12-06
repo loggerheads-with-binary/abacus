@@ -12,6 +12,11 @@ RUN touch src/main.rs
 COPY openapi.yaml ./openapi.yaml
 COPY templates ./templates
 RUN cargo build --release
+# Test gate: a failing test fails the image build. --release reuses the dependencies built above.
+# The tests read the schema (init.sql, migrations/) from the source tree, so both must be in the image too.
+COPY init.sql ./init.sql
+COPY migrations ./migrations
+RUN cargo test --release
 
 FROM debian:bookworm-slim
 RUN apt-get update \
