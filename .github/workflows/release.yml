@@ -4,13 +4,7 @@
 # One-time setup, after the first release: repo Settings > Pages > Source = "Deploy from a branch", gh-pages, / (root).
 # Tags published: 1.0.0, 1.0, and latest, each a multi-arch (linux/amd64 + linux/arm64) manifest.
 #
-# The same tag also publishes the client SDKs in clients/ (jobs `sdk-*`), all named abacus-flags-client and versioned by the tag.
-# One-time setup:
-#   PyPI      : add a trusted publisher (pending publisher) for this repo, workflow release.yml, no environment.
-#   npm       : repository secret NPM_TOKEN (automation token that may publish abacus-flags-client).
-#   crates.io : repository secret CARGO_REGISTRY_TOKEN (scope publish-new and publish-update).
-#   Go        : nothing. The job pushes the tag clients/go/abacus-flags-client/vX.Y.Z and the module proxy picks it up.
-# A pre-release tag (v1.2.3-rc.1) publishes to npm under the `next` dist-tag; PyPI and crates.io mark it as a pre-release themselves.
+# Client SDKs are not released here: see release-clients.yml (each is published when its own version changes).
 #
 # Each architecture is built on a native runner (no QEMU emulation): `build` pushes one image per platform by digest,
 # `merge` stitches the two digests into the final tags. The arm64 runner is free for public repositories; a private
@@ -25,7 +19,16 @@ permissions:
 env:
   REGISTRY: ghcr.io/loggerheads-with-binary
 jobs:
+  # A release tag must point at a commit that is on main.
+  guard:
+    name: tag is on main
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with: { fetch-depth: 0 }
+      - run: git merge-base --is-ancestor "$GITHUB_SHA" origin/main || { echo "::error::$GITHUB_REF_NAME is not on main"; exit 1; }
   build:
+    needs: guard
     name: build ${{ matrix.image }} ${{ matrix.arch }}
     runs-on: ${{ matrix.runner }}
     strategy:
@@ -116,6 +119,7 @@ jobs:
   # A base path is baked into every build, so each folder is a separate build.
   # The hosted copy cannot know anyone's API URL, so its samples and try-it console use an example host.
   pages:
+    needs: guard
     name: publish docs to GitHub Pages
     runs-on: ubuntu-latest
     permissions:
@@ -171,83 +175,3 @@ jobs:
           git add -A
           git commit -m "docs for ${GITHUB_REF_NAME}"
           git push origin HEAD:gh-pages
-
-  sdk-python:
-    name: publish abacus-flags-client to PyPI
-    runs-on: ubuntu-latest
-    permissions:
-      contents: read
-      id-token: write
-    defaults: { run: { working-directory: clients/python } }
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
-        with: { python-version: "3.12" }
-      - name: Set the version from the tag (1.2.3-rc.1 becomes the PEP 440 form 1.2.3rc1)
-        run: |
-          v=$(echo "${GITHUB_REF_NAME#v}" | sed -E 's/-(alpha|beta|rc)\.?([0-9]+)/\1\2/; s/alpha/a/; s/beta/b/')
-          sed -i "s/^version = .*/version = \"$v\"/" pyproject.toml
-      - run: pip install build pytest && pip install -e . && pytest
-      - run: python -m build
-      - uses: pypa/gh-action-pypi-publish@release/v1
-        with: { packages-dir: clients/python/dist }
-  sdk-typescript:
-    name: publish abacus-flags-client to npm
-    runs-on: ubuntu-latest
-    permissions:
-      contents: read
-      id-token: write
-    defaults: { run: { working-directory: clients/typescript } }
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
-        with:
-          node-version: 22
-          registry-url: https://registry.npmjs.org
-          cache: npm
-          cache-dependency-path: clients/typescript/package-lock.json
-      - run: npm ci
-      - run: npm version "${GITHUB_REF_NAME#v}" --no-git-tag-version
-      - run: npm test
-      - name: Publish
-        run: |
-          case "$GITHUB_REF_NAME" in *-*) tag=next ;; *) tag=latest ;; esac
-          npm publish --access public --provenance --tag "$tag"
-        env:
-          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
-  sdk-rust:
-    name: publish abacus-flags-client to crates.io
-    runs-on: ubuntu-latest
-    permissions:
-      contents: read
-    defaults: { run: { working-directory: clients/rust } }
-    steps:
-      - uses: actions/checkout@v4
-      - uses: dtolnay/rust-toolchain@stable
-      - uses: Swatinem/rust-cache@v2
-        with: { workspaces: clients/rust }
-      - run: sed -i "s/^version = .*/version = \"${GITHUB_REF_NAME#v}\"/" Cargo.toml
-      - run: cargo test
-      - run: cargo publish --allow-dirty
-        env:
-          CARGO_REGISTRY_TOKEN: ${{ secrets.CARGO_REGISTRY_TOKEN }}
-  # Go has no upload step: a module version is a git tag. A module in a subdirectory is tagged with that directory as prefix.
-  sdk-go:
-    name: publish abacus-flags-client to the Go module proxy
-    runs-on: ubuntu-latest
-    permissions:
-      contents: write
-    defaults: { run: { working-directory: clients/go/abacus-flags-client } }
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-go@v5
-        with: { go-version: stable }
-      - run: go vet ./... && go test ./...
-      - name: Tag and warm the proxy
-        run: |
-          mod=github.com/loggerheads-with-binary/abacus/clients/go/abacus-flags-client
-          tag=clients/go/abacus-flags-client/$GITHUB_REF_NAME
-          if git ls-remote --exit-code --tags origin "refs/tags/$tag" >/dev/null; then echo "$tag exists"; exit 0; fi
-          git tag "$tag"
-          git push origin "refs/tags/$tag"
-          curl -fsS "https://proxy.golang.org/$mod/@v/$GITHUB_REF_NAME.info" || echo "proxy will fetch it on first use"

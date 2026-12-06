@@ -1,0 +1,104 @@
+# Publishes one client SDK from clients/ when its own tag is pushed:
+#   git tag client-python-v0.2.0 && git push origin client-python-v0.2.0
+# Tags: client-python-vX.Y.Z, client-typescript-vX.Y.Z, client-rust-vX.Y.Z, client-go-vX.Y.Z
+# The version comes from the tag and is written into the manifest during the build. None of these match the server trigger `v*` in release.yml.
+# A pre-release (client-typescript-v1.2.3-rc.1) publishes to npm under the `next` dist-tag; PyPI and crates.io mark it as a pre-release themselves.
+# One-time setup:
+#   PyPI      : add a trusted publisher for this repo, workflow release-clients.yml, environment pypi.
+#   npm       : repository secret NPM_TOKEN (automation token that may publish abacus-flags-client).
+#   crates.io : repository secret CARGO_REGISTRY_TOKEN (scope publish-new and publish-update).
+#   Go        : nothing. The job pushes the tag clients/go/abacus-flags-client/vX.Y.Z and the module proxy picks it up.
+name: release-clients
+on:
+  push:
+    tags: ["client-*-v*"]
+permissions:
+  contents: read
+jobs:
+  # A release tag must point at a commit that is on main.
+  guard:
+    name: tag is on main
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with: { fetch-depth: 0 }
+      - run: git merge-base --is-ancestor "$GITHUB_SHA" origin/main || { echo "::error::$GITHUB_REF_NAME is not on main"; exit 1; }
+  python:
+    needs: guard
+    if: startsWith(github.ref_name, 'client-python-v')
+    environment: pypi
+    runs-on: ubuntu-latest
+    permissions: { contents: read, id-token: write }
+    defaults: { run: { working-directory: clients/python } }
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: { python-version: "3.12" }
+      - name: Set the version from the tag (1.2.3-rc.1 becomes the PEP 440 form 1.2.3rc1)
+        run: |
+          v=$(echo "${GITHUB_REF_NAME#client-python-v}" | sed -E 's/-(alpha|beta|rc)\.?([0-9]+)/\1\2/; s/alpha/a/; s/beta/b/')
+          sed -i "s/^version = .*/version = \"$v\"/" pyproject.toml
+      - run: pip install build pytest && pip install -e . && pytest
+      - run: python -m build
+      - uses: pypa/gh-action-pypi-publish@release/v1
+        with: { packages-dir: clients/python/dist }
+  typescript:
+    needs: guard
+    if: startsWith(github.ref_name, 'client-typescript-v')
+    runs-on: ubuntu-latest
+    permissions: { contents: read, id-token: write }
+    defaults: { run: { working-directory: clients/typescript } }
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          registry-url: https://registry.npmjs.org
+          cache: npm
+          cache-dependency-path: clients/typescript/package-lock.json
+      - run: npm ci
+      - run: npm version "${GITHUB_REF_NAME#client-typescript-v}" --no-git-tag-version
+      - run: npm test
+      - name: Publish
+        run: |
+          case "$GITHUB_REF_NAME" in *-*-v*-*) tag=next ;; *) tag=latest ;; esac
+          npm publish --access public --provenance --tag "$tag"
+        env:
+          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
+  rust:
+    needs: guard
+    if: startsWith(github.ref_name, 'client-rust-v')
+    runs-on: ubuntu-latest
+    permissions: { contents: read }
+    defaults: { run: { working-directory: clients/rust } }
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with: { workspaces: clients/rust }
+      - run: sed -i "s/^version = .*/version = \"${GITHUB_REF_NAME#client-rust-v}\"/" Cargo.toml
+      - run: cargo test
+      - run: cargo publish --allow-dirty
+        env:
+          CARGO_REGISTRY_TOKEN: ${{ secrets.CARGO_REGISTRY_TOKEN }}
+  # Go has no upload step: a module version is a git tag, with the module directory as prefix.
+  go:
+    needs: guard
+    if: startsWith(github.ref_name, 'client-go-v')
+    runs-on: ubuntu-latest
+    permissions: { contents: write }
+    defaults: { run: { working-directory: clients/go/abacus-flags-client } }
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with: { go-version: stable }
+      - run: go vet ./... && go test ./...
+      - name: Tag and warm the proxy
+        run: |
+          v=v${GITHUB_REF_NAME#client-go-v}
+          mod=github.com/loggerheads-with-binary/abacus/clients/go/abacus-flags-client
+          tag=clients/go/abacus-flags-client/$v
+          if git ls-remote --exit-code --tags origin "refs/tags/$tag" >/dev/null; then echo "$tag exists"; exit 0; fi
+          git tag "$tag"
+          git push origin "refs/tags/$tag"
+          curl -fsS "https://proxy.golang.org/$mod/@v/$v.info" || echo "proxy will fetch it on first use"

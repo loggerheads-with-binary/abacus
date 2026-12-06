@@ -100,6 +100,22 @@ ABACUS_CORS_ORIGINS=https://docs.example.com        # lets the try-it console ca
 
 **Maintainers:** pushing a `v*` tag publishes the images and the docs (`pages` job in `.github/workflows/release.yml`), which commits the versioned folders to the `gh-pages` branch. After the first release, set Settings > Pages > Source to "Deploy from a branch", `gh-pages`, `/ (root)`. For a fork, change the URL in `.env.example` and `docker-compose.yml`.
 
+### Releasing
+
+- **Server** (images and docs): push a `v*` tag, e.g. `git tag v1.2.0 && git push origin v1.2.0`.
+- **Clients** (`clients/`): each SDK has its own tag, `client-<lang>-v<version>`, handled by `.github/workflows/release-clients.yml`. Server tags never publish a client, and client tags never publish the server.
+
+| Tag | Publishes |
+|---|---|
+| `client-python-v0.2.0` | `abacus-flags-client` on PyPI |
+| `client-typescript-v0.2.0` | `abacus-flags-client` on npm |
+| `client-rust-v0.2.0` | `abacus-flags-client` on crates.io |
+| `client-go-v0.2.0` | Go module tag `clients/go/abacus-flags-client/v0.2.0` (the proxy picks it up) |
+
+Both kinds of tag must point at a commit on `main`; otherwise the `guard` job fails and nothing is published.
+
+The version comes from the tag; the version in the manifest is overwritten during the build, so bump it in the repo afterwards to match. A pre-release such as `client-typescript-v0.3.0-rc.1` goes to npm under `next`.
+
 ### Upgrading, restarts and migrations
 ```bash
 docker compose pull && docker compose up -d      # or set ABACUS_VERSION=1.2.3 in .env first
