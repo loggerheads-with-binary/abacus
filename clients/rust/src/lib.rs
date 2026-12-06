@@ -25,7 +25,7 @@ use std::time::{Duration, Instant};
 use derive_setters::Setters;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
-use tokio::sync::Mutex;
+use tokio::sync::RwLock;
 
 #[cfg(feature = "blocking")]
 pub mod blocking;
@@ -149,7 +149,7 @@ impl ClientBuilder {
         Ok(Client {
             core: self.into_core()?,
             http,
-            token: Mutex::new(TokenCache::default()),
+            token: RwLock::new(TokenCache::default()),
         })
     }
     #[cfg(feature = "blocking")]
@@ -280,7 +280,7 @@ impl TokenCache {
 pub struct Client {
     core: Core,
     http: reqwest::Client,
-    token: Mutex<TokenCache>,
+    token: RwLock<TokenCache>,
 }
 
 impl Client {
@@ -353,7 +353,13 @@ impl Client {
         if !self.core.is_generator() {
             return Ok(self.core.key().to_string());
         }
-        let mut cache = self.token.lock().await;
+        // Fast path: many readers can check the cache at once.
+        let cached = self.token.read().await.get();
+        if let Some(t) = cached {
+            return Ok(t);
+        }
+        let mut cache = self.token.write().await;
+        // Another task may have minted while this one waited for the write lock.
         if let Some(t) = cache.get() {
             return Ok(t);
         }

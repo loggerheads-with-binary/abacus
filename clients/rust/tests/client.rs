@@ -150,3 +150,53 @@ fn blocking_client_has_the_same_behaviour() {
         1
     );
 }
+
+#[tokio::test]
+async fn concurrent_generator_calls_mint_once() {
+    let (url, calls) = fake();
+    let c = Client::builder(&url, "abg_gen")
+        .environment("prod")
+        .build()
+        .unwrap();
+    let o = EvaluateOptions::default();
+    let _ = tokio::join!(
+        c.evaluate("a", &o),
+        c.evaluate("b", &o),
+        c.evaluate("c", &o),
+        c.evaluate("d", &o)
+    );
+    let mints = calls
+        .lock()
+        .unwrap()
+        .iter()
+        .filter(|x| x.0 == "/v1/access-tokens")
+        .count();
+    assert_eq!(mints, 1);
+}
+
+#[test]
+fn concurrent_blocking_generator_calls_mint_once() {
+    let (url, calls) = fake();
+    let c = std::sync::Arc::new(
+        blocking::Client::builder(&url, "abg_gen")
+            .environment("prod")
+            .build_blocking()
+            .unwrap(),
+    );
+    let handles: Vec<_> = (0..8)
+        .map(|_| {
+            let c = c.clone();
+            std::thread::spawn(move || c.evaluate("a", &EvaluateOptions::default()).unwrap())
+        })
+        .collect();
+    for h in handles {
+        h.join().unwrap();
+    }
+    let mints = calls
+        .lock()
+        .unwrap()
+        .iter()
+        .filter(|x| x.0 == "/v1/access-tokens")
+        .count();
+    assert_eq!(mints, 1);
+}

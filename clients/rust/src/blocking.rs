@@ -1,6 +1,6 @@
 //! Synchronous client, behind the `blocking` feature (on by default). It has the same methods as the async
 //! [`Client`](crate::Client). Do not call it from inside an async runtime thread: use the async client there.
-use std::{sync::Mutex, time::Instant};
+use std::{sync::RwLock, time::Instant};
 
 use serde_json::Value;
 
@@ -13,7 +13,7 @@ use crate::{
 pub struct Client {
     core: Core,
     http: reqwest::blocking::Client,
-    token: Mutex<TokenCache>,
+    token: RwLock<TokenCache>,
 }
 
 impl Client {
@@ -29,7 +29,7 @@ impl Client {
         Ok(Self {
             core: b.into_core()?,
             http,
-            token: Mutex::new(TokenCache::default()),
+            token: RwLock::new(TokenCache::default()),
         })
     }
 
@@ -81,7 +81,13 @@ impl Client {
         if !self.core.is_generator() {
             return Ok(self.core.key().to_string());
         }
-        let mut cache = self.token.lock().unwrap_or_else(|e| e.into_inner());
+        // Fast path: many readers can check the cache at once.
+        let cached = self.token.read().unwrap_or_else(|e| e.into_inner()).get();
+        if let Some(t) = cached {
+            return Ok(t);
+        }
+        let mut cache = self.token.write().unwrap_or_else(|e| e.into_inner());
+        // Another thread may have minted while this one waited for the write lock.
         if let Some(t) = cache.get() {
             return Ok(t);
         }
