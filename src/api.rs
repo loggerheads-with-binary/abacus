@@ -25,6 +25,7 @@ pub type R = Result<Json<Value>, AppError>;
 pub fn router(s: AppState) -> Router {
     Router::new()
         .route("/healthz", get(healthz))
+        .route("/v1/ping", get(ping))
         // embedded at compile time so the single binary can describe itself (rendered by the dashboard's API docs screen)
         .route("/openapi.yaml", get(openapi_spec))
         .route("/v1/namespaces", post(create_ns).get(list_ns))
@@ -86,6 +87,24 @@ async fn healthz(State(s): State<AppState>) -> Result<&'static str, axum::http::
     Ok("ok")
 }
 
+/// Tells a client whether its key works. Every way a key can fail (unknown, revoked, expired, deleted, its
+/// parent or owner gone, caller address not allowed, no token) gives the same 401, so the answer cannot be
+/// used to learn which keys exist. Success returns nothing about the key.
+async fn ping(State(s): State<AppState>, h: HeaderMap) -> axum::response::Response {
+    ping_response(auth::authenticate_any(&s, &h).await)
+}
+fn ping_response<T>(r: Result<T, AppError>) -> axum::response::Response {
+    use axum::response::IntoResponse;
+    match r {
+        Ok(_) => Json(json!({ "status": "ok" })).into_response(),
+        Err(AppError::Unauthorized | AppError::Denied(_)) => (
+            axum::http::StatusCode::UNAUTHORIZED,
+            Json(json!({ "error": "key does not exist" })),
+        )
+            .into_response(),
+        Err(e) => e.into_response(),
+    }
+}
 pub fn bad(m: &str) -> AppError {
     AppError::BadRequest(m.into())
 }
@@ -1415,6 +1434,34 @@ async fn openapi_spec() -> impl axum::response::IntoResponse {
 #[cfg(test)]
 mod tests {
     use super::*;
+    async fn body(r: axum::response::Response) -> (u16, String) {
+        let status = r.status().as_u16();
+        let b = axum::body::to_bytes(r.into_body(), 1 << 16).await.unwrap();
+        (status, String::from_utf8(b.to_vec()).unwrap())
+    }
+    #[tokio::test]
+    async fn ping_gives_one_answer_for_every_bad_key() {
+        let missing = body(ping_response::<()>(Err(AppError::Unauthorized))).await;
+        let wrong_ip = body(ping_response::<()>(Err(AppError::Denied(
+            "this API key cannot be used from your IP address".into(),
+        ))))
+        .await;
+        assert_eq!(missing, (401, r#"{"error":"key does not exist"}"#.into()));
+        assert_eq!(
+            wrong_ip, missing,
+            "an address restriction must not reveal the key"
+        );
+        assert_eq!(
+            body(ping_response(Ok(()))).await,
+            (200, r#"{"status":"ok"}"#.into())
+        );
+        assert_eq!(
+            body(ping_response::<()>(Err(AppError::Internal("db".into()))))
+                .await
+                .0,
+            500
+        );
+    }
 
     fn rules(to: &[&str], copy: &[&str]) -> db::EnvRules {
         let v = |x: &[&str]| x.iter().map(|s| s.to_string()).collect();

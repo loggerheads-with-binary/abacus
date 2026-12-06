@@ -101,6 +101,38 @@ paths:
             text/plain:
               schema: { type: string }
 
+  /v1/ping:
+    get:
+      tags: [Meta]
+      operationId: ping
+      summary: Check that a key is valid
+      description: |
+        Answers `200` when the key (or session) in the request works, and says nothing else about it.
+        **Every** failure gives the same `401 {"error":"key does not exist"}`: no token, an unknown, revoked, expired
+        or deleted key, a key whose generator or owner is gone, and a call from an address the key does not allow.
+        This keeps the endpoint from being used to find out which keys exist. Any key kind may call it,
+        including client and generator keys. It is not recorded in the access log.
+      responses:
+        '200':
+          description: The key is valid.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  status: { type: string, const: ok }
+        '401':
+          description: The key does not exist or cannot be used from here.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
+              examples:
+                any: { value: { error: key does not exist } }
+        '404':
+          description: Not applicable; present only so the document has a documented client-error response.
+          content:
+            text/plain:
+              schema: { type: string }
   /openapi.yaml:
     get:
       tags: [Meta]

@@ -35,6 +35,9 @@ A key also **inherits your `approval_envs`**. If you need [approval](/docs/appro
 
 Send `Authorization: Bearer abk_…` (or `X-API-Key: abk_…`). A service that only evaluates flags needs a read-only key scoped to the one namespace and environment it serves.
 
+## Checking a key
+`GET /v1/ping` with the key answers `200 {"status":"ok"}` when the key works, for every key kind. Any other case (no token, unknown, revoked, expired or deleted key, its generator or owner gone, or a call from an address the key does not allow) gives the same `401 {"error":"key does not exist"}`, so the endpoint cannot be used to find out which keys exist. It is not written to the access log.
+
 ## What keys cannot do
 
 Anything that needs a person is refused with `403 this action needs a logged-in user, not an API key`: creating keys, adding or deleting users, approving, rejecting or listing users, and the account endpoints. A key with `write` may create flags, edit configs and request promotions, within its scope.

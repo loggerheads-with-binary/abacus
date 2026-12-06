@@ -235,6 +235,7 @@ GET|PUT /v1/namespaces/:ns/flags/:key/envs/:env     PUT body: {config, if_versio
 POST /v1/namespaces/:ns/promote                     {from, to, flags?, dry_run?, reason?}  -> {pending_approval?, results}
 GET /v1/audit?namespace=&limit=
 GET /healthz
+GET /v1/ping                                         (any key; 200, or 401 "key does not exist" for every kind of bad key)
 ```
 
 `if_version`: `0` = create only, `n` = update only if current version is `n`, omitted = overwrite.

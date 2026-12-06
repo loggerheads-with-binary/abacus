@@ -1,0 +1,26 @@
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[project]
+name = "abacus-flags-client"
+# the release pipeline overwrites this with the git tag
+version = "0.1.0"
+description = "Client-side SDK for abacus feature flags: evaluate flags, no admin actions."
+readme = "README.md"
+license = "MIT"
+requires-python = ">=3.9"
+dependencies = [
+  "httpx>=0.24",
+  'typing_extensions>=4.4; python_version < "3.12"',
+]
+classifiers = [
+  "Programming Language :: Python :: 3",
+  "Typing :: Typed",
+]
+
+[project.urls]
+Repository = "https://github.com/loggerheads-with-binary/abacus"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/abacus_flags_client"]
