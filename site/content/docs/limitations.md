@@ -9,10 +9,9 @@ abacus is at its first usable iteration. This page lists what is not built, so y
 
 - **No caching.** Every [evaluation](/docs/evaluation/) reads the database. Cache in your service for hot paths.
 - **No batch evaluation.** One flag per request.
-- **No attribute or segment targeting.** Rules like "country is IN" or "plan is pro" do not exist. The only per-subject controls are the hash-based [strategies](/docs/strategies/) and [overrides](/docs/flags/#overrides) by id.
 - **No mutually exclusive experiment groups.** Two flags can put the same user in treatment at once. A distinct [salt](/docs/flags/#salt) per flag keeps them statistically independent, nothing more.
 - **No persisted assignments.** Stickiness is a [hash](/docs/bucketing/), not a stored fact. It survives restarts and multiple instances, but not changes to the salt, the weights or the order of buckets. Reducing and then increasing a percentage, for example, can move users that a stored-assignment system would keep.
-- **No event or metric counters, and no experiment results.** Evaluations only produce a log line with the `event_id`; analysis is up to you.
+- **No conversion metrics.** [Analytics](/docs/targeting/#analytics-dashboard) shows which variants were served, to whom, when and why, not what the subjects did afterwards. Join the `event_id` with your own events for that.
 
 ## Flags and configuration
 
@@ -32,16 +31,16 @@ abacus is at its first usable iteration. This page lists what is not built, so y
 
 ## Users and authentication
 
-- **No endpoint to edit a user's permissions or reset another user's password.** Delete and recreate.
+- **No endpoint to reset another user's password.** Delete and recreate, or use break-glass on the host.
 - **No invitations or email.** An admin hands over the temporary password.
 - **No account recovery through the API.** A passkey-only user who loses every passkey, or anyone with a forgotten password, is fixed by an admin (delete and recreate) or by [break-glass](/docs/users-and-roles/#break-glass-lost-super-admin-password) on the host.
 - **No MFA on top of passwords.** Use [passkeys](/docs/authentication/#passkeys) if you want a phishing-resistant factor.
 - **Username-first passkey login only.** Discoverable (username-less) credentials are not used.
-- **No groups, no custom roles**; just [the three roles](/docs/users-and-roles/#roles).
+- **No user groups, no custom roles**; just [the three roles](/docs/users-and-roles/#roles).
 - **No single sign-on.**
 
 ## Possible next steps
 
-Ideas that fit the current design: a cache with change notification, batch evaluation, segment rules, an API to edit users, stored sticky assignments for experiments, counters per variant, and per-environment approval policies. If one of these matters to you, say so; none is scheduled.
+Ideas that fit the current design: a cache with change notification, batch evaluation, stored sticky assignments for experiments, conversion counters per variant, and per-environment approval policies. If one of these matters to you, say so; none is scheduled.
 
 Back to the [introduction](/docs/) or the [strategies overview](/docs/strategies/).

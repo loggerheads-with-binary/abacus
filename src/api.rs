@@ -56,6 +56,7 @@ pub fn router(s: AppState) -> Router {
         .merge(schemas::routes())
         .merge(crate::segments::routes())
         .merge(tags::routes())
+        .merge(crate::geo::routes())
         .merge(crate::system::routes())
         .merge(crate::notice::routes())
         .with_state(s)
@@ -958,6 +959,7 @@ async fn put_config(
     }
     b.config.validate(&flag).map_err(AppError::BadRequest)?;
     crate::segments::check_refs(&c, &ns, &b.config).await?;
+    crate::geo::check_refs(&c, &b.config).await?;
     let tx = c
         .transaction_with_behavior(TransactionBehavior::Immediate)
         .await?;
@@ -1230,6 +1232,9 @@ async fn evaluate(
     crate::accesslog::check_tags(&b.tags)?;
     let (country, region, plan) =
         eval::attributes(b.country.as_deref(), b.region.as_deref(), b.plan.as_deref())?;
+    // one canonical spelling per region, in rules, in the access log and in the analytics
+    let geo = crate::geo::load(&s.db).await?;
+    let region = region.map(|r| geo.canon(&r));
     let client = crate::accesslog::Client {
         name: crate::accesslog::client_name(&h),
         ip: crate::accesslog::client_ip(&h, peer),
@@ -1295,6 +1300,7 @@ async fn evaluate(
     let segments = crate::segments::load_for(&s.cache, &s.db, &namespace, &cfg).await?;
     let ctx = eval::Ctx {
         segments: &segments,
+        geo: &geo,
         subject_id: b.subject_id.as_deref(),
         attempt: b.attempt,
         country: country.as_deref(),

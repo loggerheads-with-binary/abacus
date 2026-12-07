@@ -15,6 +15,8 @@ pub struct Ctx<'a> {
     pub plan: Option<&'a str>,
     /// The namespace's segments that the config's rules refer to (see `referenced`).
     pub segments: &'a Segments,
+    /// Region aliases and custom country groups. `region` above is already `geo.canon`ed.
+    pub geo: &'a crate::geo::Geo,
 }
 
 #[derive(Debug)]
@@ -57,23 +59,29 @@ pub fn attributes(
     Ok((country, region, plan))
 }
 
-/// Every non-empty list must contain the subject's value; an empty list means "any".
-fn attrs_match(c: &[String], r: &[String], p: &[String], ctx: &Ctx) -> bool {
-    let has = |list: &[String], v: Option<&str>, fold_case: bool| {
-        list.is_empty()
-            || v.is_some_and(|v| {
-                list.iter().any(|x| {
-                    if fold_case {
-                        x.eq_ignore_ascii_case(v)
-                    } else {
-                        x == v
-                    }
-                })
-            })
+/// Every non-empty list must contain the subject's value; an empty list means "any". Countries and country
+/// groups are one list. None = cannot tell, because a named country group does not exist.
+fn attrs_match(c: &[String], g: &[String], r: &[String], p: &[String], ctx: &Ctx) -> Option<bool> {
+    let plain = |list: &[String], v: Option<&str>| {
+        list.is_empty() || v.is_some_and(|v| list.iter().any(|x| x == v))
     };
-    has(c, ctx.country, false) && has(r, ctx.region, true) && has(p, ctx.plan, false)
+    let mut country = c.is_empty() && g.is_empty();
+    if let Some(v) = ctx.country {
+        country |= c.iter().any(|x| x == v);
+        for n in g {
+            country |= ctx.geo.in_group(n, v)?; // no short-circuit: a missing group anywhere fails the whole check
+        }
+    } else {
+        for n in g {
+            ctx.geo.in_group(n, "")?;
+        }
+    }
+    let region = r.is_empty()
+        || ctx
+            .region
+            .is_some_and(|v| r.iter().any(|x| ctx.geo.canon(x).eq_ignore_ascii_case(v)));
+    Some(country && region && plain(p, ctx.plan))
 }
-
 /// Names of the segments a config's rules use, for loading before `evaluate`.
 pub fn referenced(cfg: &EnvConfig) -> std::collections::BTreeSet<&str> {
     cfg.rules
@@ -93,7 +101,8 @@ fn in_segment(name: &str, ctx: &Ctx, depth: usize) -> Option<bool> {
     for n in &s.segments {
         nested |= in_segment(n, ctx, depth + 1)?; // no short-circuit: a missing one anywhere fails the whole check
     }
-    Some((nested && attrs_match(&s.countries, &s.regions, &s.plans, ctx)) != s.negate)
+    let attrs = attrs_match(&s.countries, &s.country_groups, &s.regions, &s.plans, ctx)?;
+    Some((nested && attrs) != s.negate)
 }
 
 fn matches(r: &Rule, ctx: &Ctx) -> bool {
@@ -106,7 +115,12 @@ fn matches(r: &Rule, ctx: &Ctx) -> bool {
             None => return false,
         }
     }
-    (in_any && attrs_match(&r.countries, &r.regions, &r.plans, ctx)) != r.negate
+    // a missing country group is treated like a missing segment: no match, never "everyone else"
+    let Some(attrs) = attrs_match(&r.countries, &r.country_groups, &r.regions, &r.plans, ctx)
+    else {
+        return false;
+    };
+    (in_any && attrs) != r.negate
 }
 
 #[derive(Debug)]
@@ -210,14 +224,117 @@ pub fn evaluate(
         }
     };
 
+    // the flag's own strategy, and the one a rule may carry instead of a fixed variant
+    let run = |strategy: &Strategy| -> Result<Outcome, EvalError> {
+        match strategy {
+            Strategy::Static { variant } => out(variant.clone(), "static"),
+            Strategy::Percentage {
+                stickiness,
+                buckets,
+            } => out(pick(&weights(buckets), point(stickiness)?), "percentage"),
+            Strategy::Phased {
+                stickiness,
+                ramp,
+                steps,
+            } => {
+                let Some(i) = steps.iter().rposition(|s| s.at <= now) else {
+                    return out(off(), "before_first_phase");
+                };
+                let w = match (ramp, steps.get(i + 1)) {
+                    (Ramp::Linear, Some(next)) => blend(&steps[i], next, now),
+                    _ => weights(&steps[i].buckets),
+                };
+                out(pick(&w, point(stickiness)?), "phased")
+            }
+            Strategy::Rotation { variants, after } => {
+                let id = id()?;
+                let attempt = ctx.attempt.ok_or(EvalError::Missing("attempt"))?;
+                if attempt == 0 {
+                    return Err(EvalError::Invalid("attempt starts at 1".into()));
+                }
+                // Weighted shuffle (Efraimidis-Spirakis), seeded by the subject: every subject sees
+                // every variant once, in its own stable order; heavier variants tend to come earlier.
+                let mut order: Vec<(f64, &Weighted)> = variants
+                    .iter()
+                    .map(|w| {
+                        (
+                            unit(&salt, &[id, &w.variant])
+                                .max(f64::MIN_POSITIVE)
+                                .powf(1.0 / w.weight),
+                            w,
+                        )
+                    })
+                    .collect();
+                order.sort_by(|a, b| b.0.total_cmp(&a.0));
+                let n = attempt as usize;
+                if n <= order.len() {
+                    return out(order[n - 1].1.variant.clone(), "rotation");
+                }
+                let v = match after {
+                    After::Cycle => order[(n - 1) % order.len()].1.variant.clone(),
+                    After::First => order[0].1.variant.clone(),
+                    After::Last => order[order.len() - 1].1.variant.clone(),
+                    After::Random => {
+                        let total: f64 = variants.iter().map(|w| w.weight).sum();
+                        let w: Vec<_> = variants
+                            .iter()
+                            .map(|w| (w.variant.clone(), w.weight))
+                            .collect();
+                        pick(&w, rand::thread_rng().r#gen::<f64>() * total)
+                    }
+                };
+                out(v, "rotation_exhausted")
+            }
+            Strategy::Window {
+                variant,
+                default,
+                from,
+                to,
+                timezone,
+                days,
+            } => {
+                let tz: chrono_tz::Tz = timezone
+                    .parse()
+                    .map_err(|_| EvalError::Invalid(format!("unknown timezone '{timezone}'")))?;
+                let local = now.with_timezone(&tz);
+                let t = local.time();
+                let wraps = from > to;
+                let inside = if wraps {
+                    t >= *from || t < *to
+                } else {
+                    t >= *from && t < *to
+                };
+                // the early-morning part of a wrapping window belongs to the day it started on
+                let start_day = if wraps && t < *to {
+                    local.weekday().pred()
+                } else {
+                    local.weekday()
+                };
+                if inside && (days.is_empty() || days.contains(&start_day)) {
+                    out(variant.clone(), "window")
+                } else {
+                    out(default.clone(), "window_off")
+                }
+            }
+            Strategy::Scheduled { default, changes } => {
+                let v = changes
+                    .iter()
+                    .rev()
+                    .find(|c| c.at <= now)
+                    .map_or(default, |c| &c.variant);
+                out(v.clone(), "scheduled")
+            }
+        }
+    };
     if let Some((i, r)) = cfg.rules.iter().enumerate().find(|(_, r)| matches(r, ctx)) {
-        let (variant, reason) = match (&r.variant, &r.buckets) {
-            (Some(v), _) => (v.clone(), "rule"),
-            (None, Some(b)) => (
+        let (variant, reason) = match (&r.variant, &r.buckets, &r.strategy) {
+            (Some(v), _, _) => (v.clone(), "rule"),
+            (None, Some(b), _) => (
                 pick(&weights(b), point(&Stickiness::Id)?),
                 "rule_percentage",
             ),
-            (None, None) => {
+            (None, None, Some(st)) => (run(st)?.variant, "rule_strategy"),
+            (None, None, None) => {
                 return Err(EvalError::Invalid(format!("rule {} serves nothing", i + 1)));
             }
         };
@@ -227,105 +344,7 @@ pub fn evaluate(
             rule: Some(i),
         });
     }
-    match &cfg.strategy {
-        Strategy::Static { variant } => out(variant.clone(), "static"),
-        Strategy::Percentage {
-            stickiness,
-            buckets,
-        } => out(pick(&weights(buckets), point(stickiness)?), "percentage"),
-        Strategy::Phased {
-            stickiness,
-            ramp,
-            steps,
-        } => {
-            let Some(i) = steps.iter().rposition(|s| s.at <= now) else {
-                return out(off(), "before_first_phase");
-            };
-            let w = match (ramp, steps.get(i + 1)) {
-                (Ramp::Linear, Some(next)) => blend(&steps[i], next, now),
-                _ => weights(&steps[i].buckets),
-            };
-            out(pick(&w, point(stickiness)?), "phased")
-        }
-        Strategy::Rotation { variants, after } => {
-            let id = id()?;
-            let attempt = ctx.attempt.ok_or(EvalError::Missing("attempt"))?;
-            if attempt == 0 {
-                return Err(EvalError::Invalid("attempt starts at 1".into()));
-            }
-            // Weighted shuffle (Efraimidis-Spirakis), seeded by the subject: every subject sees
-            // every variant once, in its own stable order; heavier variants tend to come earlier.
-            let mut order: Vec<(f64, &Weighted)> = variants
-                .iter()
-                .map(|w| {
-                    (
-                        unit(&salt, &[id, &w.variant])
-                            .max(f64::MIN_POSITIVE)
-                            .powf(1.0 / w.weight),
-                        w,
-                    )
-                })
-                .collect();
-            order.sort_by(|a, b| b.0.total_cmp(&a.0));
-            let n = attempt as usize;
-            if n <= order.len() {
-                return out(order[n - 1].1.variant.clone(), "rotation");
-            }
-            let v = match after {
-                After::Cycle => order[(n - 1) % order.len()].1.variant.clone(),
-                After::First => order[0].1.variant.clone(),
-                After::Last => order[order.len() - 1].1.variant.clone(),
-                After::Random => {
-                    let total: f64 = variants.iter().map(|w| w.weight).sum();
-                    let w: Vec<_> = variants
-                        .iter()
-                        .map(|w| (w.variant.clone(), w.weight))
-                        .collect();
-                    pick(&w, rand::thread_rng().r#gen::<f64>() * total)
-                }
-            };
-            out(v, "rotation_exhausted")
-        }
-        Strategy::Window {
-            variant,
-            default,
-            from,
-            to,
-            timezone,
-            days,
-        } => {
-            let tz: chrono_tz::Tz = timezone
-                .parse()
-                .map_err(|_| EvalError::Invalid(format!("unknown timezone '{timezone}'")))?;
-            let local = now.with_timezone(&tz);
-            let t = local.time();
-            let wraps = from > to;
-            let inside = if wraps {
-                t >= *from || t < *to
-            } else {
-                t >= *from && t < *to
-            };
-            // the early-morning part of a wrapping window belongs to the day it started on
-            let start_day = if wraps && t < *to {
-                local.weekday().pred()
-            } else {
-                local.weekday()
-            };
-            if inside && (days.is_empty() || days.contains(&start_day)) {
-                out(variant.clone(), "window")
-            } else {
-                out(default.clone(), "window_off")
-            }
-        }
-        Strategy::Scheduled { default, changes } => {
-            let v = changes
-                .iter()
-                .rev()
-                .find(|c| c.at <= now)
-                .map_or(default, |c| &c.variant);
-            out(v.clone(), "scheduled")
-        }
-    }
+    run(&cfg.strategy)
 }
 
 #[cfg(test)]
@@ -368,6 +387,7 @@ mod tests {
                 region: None,
                 plan: None,
                 segments: &Default::default(),
+                geo: &Default::default(),
             },
             now,
         )
@@ -613,12 +633,14 @@ mod tests {
         Rule {
             description: String::new(),
             countries: v(countries),
+            country_groups: vec![],
             regions: v(regions),
             plans: v(plans),
             segments: vec![],
             negate: false,
             variant: Some(variant.into()),
             buckets: None,
+            strategy: None,
         }
     }
     fn at(
@@ -636,6 +658,7 @@ mod tests {
             region: region.as_deref(),
             plan: plan.as_deref(),
             segments: &Default::default(),
+            geo: &Default::default(),
         };
         evaluate("default", "f", c, &ctx, Utc::now()).unwrap()
     }
@@ -703,6 +726,7 @@ mod tests {
             region: None,
             plan: Some("pro"),
             segments: &Default::default(),
+            geo: &Default::default(),
         };
         assert!(matches!(
             evaluate("default", "f", &c, &ctx, Utc::now()),
@@ -713,7 +737,7 @@ mod tests {
     fn attributes_are_checked() {
         assert!(attributes(Some("USA"), None, None).is_err());
         assert!(attributes(None, Some(""), None).is_ok());
-        assert!(attributes(Some("US"), Some("asia/south1"), None).is_err());
+        assert!(attributes(Some("US"), Some("asia south1"), None).is_err());
         assert!(attributes(Some("US"), Some("DE-BY"), None).is_ok());
         assert!(attributes(None, None, Some("pro plan")).is_err());
         assert_eq!(
@@ -747,6 +771,7 @@ mod tests {
                 region: region.as_deref(),
                 plan: plan.as_deref(),
                 segments: &segments,
+                geo: &Default::default(),
             };
             evaluate("default", "f", c, &ctx, Utc::now())
                 .unwrap()
@@ -824,6 +849,7 @@ mod tests {
                 region: region.as_deref(),
                 plan: plan.as_deref(),
                 segments: &segments,
+                geo: &Default::default(),
             };
             evaluate("default", "f", &c, &ctx, Utc::now())
                 .unwrap()
@@ -849,5 +875,129 @@ mod tests {
             assert!(!run(n, false, Some("DE"), None), "{n}");
             assert!(!run(n, true, Some("DE"), None), "{n} negated");
         }
+    }
+
+    fn ctx_with<'a>(
+        geo: &'a crate::geo::Geo,
+        country: Option<&'a str>,
+        region: Option<&'a str>,
+    ) -> Ctx<'a> {
+        Ctx {
+            subject_id: Some("u1"),
+            attempt: Some(1),
+            country,
+            region,
+            plan: None,
+            segments: Box::leak(Box::default()),
+            geo,
+        }
+    }
+    #[test]
+    fn a_rule_can_run_any_strategy() {
+        let mut c = cfg(Strategy::Static {
+            variant: "false".into(),
+        });
+        let now = Utc::now();
+        let mut r = rule(&[], &[], &["pro"], "");
+        r.variant = None;
+        r.strategy = Some(Strategy::Scheduled {
+            default: "false".into(),
+            changes: vec![Change {
+                at: now - Duration::hours(1),
+                variant: "true".into(),
+            }],
+        });
+        c.rules = vec![r];
+        let o = at(&c, None, None, None, Some("pro"));
+        assert_eq!(
+            (o.variant.as_str(), o.reason, o.rule),
+            ("true", "rule_strategy", Some(0))
+        );
+        // other plans fall through to the flag's own strategy
+        assert_eq!(at(&c, None, None, None, Some("free")).variant, "false");
+        // a strategy that needs an id still asks for it
+        c.rules[0].strategy = Some(Strategy::Rotation {
+            variants: vec![Weighted {
+                variant: "true".into(),
+                weight: 1.0,
+            }],
+            after: After::First,
+        });
+        let (_, _, plan) = attributes(None, None, Some("pro")).unwrap();
+        let ctx = Ctx {
+            subject_id: Some("u1"),
+            attempt: None,
+            country: None,
+            region: None,
+            plan: plan.as_deref(),
+            segments: &Default::default(),
+            geo: &Default::default(),
+        };
+        assert!(matches!(
+            evaluate("default", "f", &c, &ctx, now),
+            Err(EvalError::Missing("attempt"))
+        ));
+    }
+    #[test]
+    fn country_groups_match_and_a_missing_group_never_matches() {
+        let geo = crate::geo::Geo::default();
+        let mut r = rule(&[], &[], &[], "true");
+        r.country_groups = vec!["EU".into()];
+        let mut c = cfg(Strategy::Static {
+            variant: "false".into(),
+        });
+        c.rules = vec![r];
+        let run = |c: &EnvConfig, country| {
+            evaluate(
+                "default",
+                "f",
+                c,
+                &ctx_with(&geo, country, None),
+                Utc::now(),
+            )
+            .unwrap()
+            .variant
+        };
+        assert_eq!(run(&c, Some("DE")), "true");
+        assert_eq!(run(&c, Some("US")), "false");
+        assert_eq!(run(&c, None), "false");
+        // countries and groups together are one list
+        c.rules[0].countries = vec!["US".into()];
+        assert_eq!(run(&c, Some("US")), "true");
+        // negated: everyone outside the group, but an unknown group matches nobody
+        c.rules[0].countries = vec![];
+        c.rules[0].negate = true;
+        assert_eq!(run(&c, Some("US")), "true");
+        assert_eq!(run(&c, Some("DE")), "false");
+        c.rules[0].country_groups = vec!["GONE".into()];
+        assert_eq!(run(&c, Some("US")), "false");
+    }
+    #[test]
+    fn region_aliases_match_each_other_in_rules_and_requests() {
+        let mut geo = crate::geo::Geo::default();
+        geo.register("asia-south-1", &["Mumbai", "BOM", "Asia/Mumbai"]);
+        let mut c = cfg(Strategy::Static {
+            variant: "false".into(),
+        });
+        c.rules = vec![rule(&[], &["BOM"], &[], "true")];
+        for caller in ["mumbai", "ASIA-SOUTH-1", "asia/mumbai"] {
+            let region = geo.canon(caller);
+            let ctx = ctx_with(&geo, None, Some(&region));
+            assert_eq!(
+                evaluate("default", "f", &c, &ctx, Utc::now())
+                    .unwrap()
+                    .variant,
+                "true",
+                "{caller}"
+            );
+        }
+        let region = geo.canon("eu-west-1");
+        let ctx = ctx_with(&geo, None, Some(&region));
+        assert_eq!(
+            evaluate("default", "f", &c, &ctx, Utc::now())
+                .unwrap()
+                .variant,
+            "false"
+        );
     }
 }

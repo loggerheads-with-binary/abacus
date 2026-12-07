@@ -10,6 +10,7 @@ import { useAuth } from "../auth";
 import { PageHeader, SchemaFile } from "../components/ui";
 import { useSchemas } from "../hooks";
 import { Namespaces, Pipeline, Tags } from "./SystemCatalog";
+import { CountryGroups, Regions } from "./SystemGeo";
 import type { JsonSchemaDoc } from "../types";
 import { notifyError, notifyOk } from "../util";
 
@@ -18,6 +19,7 @@ const KINDS = [
   { kind: "api_keys", label: "API keys", hint: "Key records (hashes, never the tokens). Super admin only." },
   { kind: "flags", label: "Flags", hint: "Flags and their per-environment configs." },
   { kind: "schemas", label: "JSON Schemas", hint: "The named schemas." },
+  { kind: "geo", label: "Regions and country groups", hint: "Regions with their aliases, and custom country groups." },
   { kind: "other", label: "Other", hint: "Namespaces, environments and approvers, approvals and the audit log." },
 ] as const;
 
@@ -140,7 +142,7 @@ function save(name: string, blob: Blob) {
 }
 
 /** Parents first: schemas before flags, users before keys. Import order matters because each file is its own transaction. */
-const IMPORT_ORDER = ["other", "schemas", "users", "flags", "api_keys"];
+const IMPORT_ORDER = ["other", "schemas", "geo", "users", "flags", "api_keys"];
 
 /** Every .json file and every .json inside a .zip, as parsed Abacus export documents. */
 async function readExports(files: File[]): Promise<{ name: string; doc: any }[]> {
@@ -407,12 +409,14 @@ export default function System() {
   if (!isAdmin) return <Text>Admins only.</Text>;
   return (
     <Stack>
-      <PageHeader title="System" description="Namespaces, environments, tags, diagnostics, data export and import, access-log housekeeping and JSON Schemas." />
+      <PageHeader title="System" description="Namespaces, environments, tags, regions, country groups, diagnostics, data export and import, access-log housekeeping and JSON Schemas." />
       <Tabs defaultValue="namespaces" keepMounted={false}>
         <Tabs.List>
           <Tabs.Tab value="namespaces">Namespaces</Tabs.Tab>
           <Tabs.Tab value="environments">Environments</Tabs.Tab>
           <Tabs.Tab value="tags">Tags</Tabs.Tab>
+          <Tabs.Tab value="regions">Regions</Tabs.Tab>
+          <Tabs.Tab value="countries">Country groups</Tabs.Tab>
           <Tabs.Tab value="schemas">JSON Schemas</Tabs.Tab>
           <Tabs.Tab value="data">Export / import</Tabs.Tab>
           <Tabs.Tab value="notifications">Email notifications</Tabs.Tab>
@@ -421,6 +425,8 @@ export default function System() {
         <Tabs.Panel value="namespaces" pt="md"><Namespaces /></Tabs.Panel>
         <Tabs.Panel value="environments" pt="md"><Pipeline /></Tabs.Panel>
         <Tabs.Panel value="tags" pt="md"><Tags /></Tabs.Panel>
+        <Tabs.Panel value="regions" pt="md"><Regions /></Tabs.Panel>
+        <Tabs.Panel value="countries" pt="md"><CountryGroups /></Tabs.Panel>
         <Tabs.Panel value="schemas" pt="md"><Schemas /></Tabs.Panel>
         <Tabs.Panel value="data" pt="md"><Data /></Tabs.Panel>
         <Tabs.Panel value="notifications" pt="md"><Notifications /></Tabs.Panel>

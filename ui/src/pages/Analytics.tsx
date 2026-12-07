@@ -1,21 +1,41 @@
-import { Alert, Badge, Card, Code, Group, Select, SimpleGrid, Stack, Switch, Table, Text } from "@mantine/core";
+import { Alert, Badge, Card, Code, Group, Select, SimpleGrid, Stack, Switch, Table, Text, ThemeIcon } from "@mantine/core";
 import { Tabs } from "../components/kit/Tabs";
-import { IconChartBar, IconFlagOff, IconKey } from "@tabler/icons-react";
+import { IconAlertTriangle, IconBulb, IconChartBar, IconCircleCheck, IconEdit, IconFlagOff, IconKey, IconTargetArrow, IconWorld } from "@tabler/icons-react";
 import { useQuery } from "@tanstack/react-query";
-import { useState } from "react";
+import { useMemo, useState } from "react";
 import { get } from "../api";
-import { EmptyState, PageHeader, ago } from "../components/ui";
+import { ChartCard, Donut, Heatmap, Ranking, Stat, StackedColumns, VariantSplits, buckets, num, pct, seriesColor, toMatrix } from "../components/charts";
 import { variantColor } from "../components/Split";
+import { EmptyState, PageHeader, ago } from "../components/ui";
 import { useEnvironments, useFlags } from "../hooks";
 import { useNs } from "../ns";
-import type { ApiKey, KeyUsageRow, Stats, UnknownFlagRow } from "../types";
+import type { ApiKey, ChangeActivity, KeyUsageRow, Stats, UnknownFlagRow } from "../types";
 import { fmtTime } from "../util";
+import { insights } from "./analytics/insights";
 
 const RANGES: Record<string, { label: string; ms: number; bucket: "hour" | "day" }> = {
   "1h": { label: "Last hour", ms: 3600e3, bucket: "hour" },
   "24h": { label: "Last 24 hours", ms: 86400e3, bucket: "hour" },
   "7d": { label: "Last 7 days", ms: 7 * 86400e3, bucket: "day" },
   "30d": { label: "Last 30 days", ms: 30 * 86400e3, bucket: "day" },
+  "90d": { label: "Last 90 days", ms: 90 * 86400e3, bucket: "day" },
+};
+/** What the `reason` on an evaluation means, in words. */
+const REASONS: Record<string, string> = {
+  static: "The environment serves one fixed variant.",
+  percentage: "A fixed percentage split picked the variant.",
+  phased: "A rollout whose split changes over time picked it.",
+  before_first_phase: "A phased rollout has not started yet, so the off variant was served.",
+  rotation: "The subject's n-th attempt in its own stable order.",
+  rotation_exhausted: "More attempts than variants; the rotation's fallback applied.",
+  scheduled: "A timed switch picked the variant.",
+  window: "Inside the daily time window.",
+  window_off: "Outside the daily time window.",
+  override: "A per-subject override.",
+  disabled: "The flag is turned off in that environment.",
+  rule: "A targeting rule served one fixed variant.",
+  rule_percentage: "A targeting rule split its subjects by percentage.",
+  rule_strategy: "A targeting rule ran its own strategy.",
 };
 const qs = (o: Record<string, string | boolean | null | undefined>) => {
   const p = new URLSearchParams();
@@ -23,52 +43,204 @@ const qs = (o: Record<string, string | boolean | null | undefined>) => {
   return p.toString();
 };
 
-function Breakdown({ title, rows }: { title: string; rows: { key: string | null; count: number }[] }) {
-  const max = Math.max(1, ...rows.map((r) => r.count));
+function Insights({ stats, period }: { stats: Stats; period: string }) {
+  const list = insights(stats, period);
+  if (!list.length) return null;
+  const icon = { good: IconCircleCheck, info: IconBulb, warn: IconAlertTriangle } as const;
+  const color = { good: "teal", info: "blue", warn: "orange" } as const;
   return (
-    <Card>
-      <Text fw={600} mb="xs">{title}</Text>
-      {rows.length === 0 && <Text size="sm" c="dimmed">No data</Text>}
-      <Stack gap={6}>
-        {rows.map((r) => (
-          <div key={r.key ?? "none"}>
-            <Group justify="space-between" gap="xs" wrap="nowrap">
-              <Text size="xs" truncate>{r.key ?? "(none)"}</Text>
-              <Text size="xs" ff="monospace">{r.count.toLocaleString()}</Text>
+    <ChartCard title="What stands out" hint={`Read from the ${period}. Times are UTC.`}>
+      <Stack gap={8}>
+        {list.map((i, n) => {
+          const I = icon[i.tone];
+          return (
+            <Group key={n} gap="xs" wrap="nowrap" align="flex-start">
+              <ThemeIcon variant="light" size="sm" color={color[i.tone]} radius="xl" mt={1}>
+                <I size={12} />
+              </ThemeIcon>
+              <Text size="sm">{i.text}</Text>
             </Group>
-            <div style={{ height: 4, borderRadius: 2, background: "var(--mantine-color-blue-5)", width: `${(100 * r.count) / max}%` }} />
-          </div>
-        ))}
+          );
+        })}
       </Stack>
-    </Card>
+    </ChartCard>
   );
 }
 
-function Series({ stats }: { stats: Stats }) {
-  const variants = stats.by_variant.map((v) => v.key ?? "");
-  const times = [...new Set(stats.series.map((s) => s.t))];
-  const count = (t: string, v: string) => stats.series.find((s) => s.t === t && s.variant === v)?.count ?? 0;
-  const max = Math.max(1, ...times.map((t) => variants.reduce((a, v) => a + count(t, v), 0)));
+function Overview({ s, since, bucket, variants, period }: { s: Stats; since: Date; bucket: "hour" | "day"; variants: string[]; period: string }) {
+  const times = useMemo(() => buckets(since, new Date(), bucket), [since, bucket]);
+  const k = s.kpis;
+  const prev = s.previous;
+  const errRate = k.calls ? (100 * k.failed) / k.calls : 0;
+  const colorOf = (v: string) => variantColor(variants, v);
   return (
-    <Card>
-      <Group justify="space-between" mb="xs">
-        <Text fw={600}>Evaluations over time</Text>
-        <Group gap="xs">
-          {variants.map((v) => (
-            <Badge key={v} variant="light" tt="none" color={variantColor(variants, v)}>{v}</Badge>
-          ))}
-        </Group>
-      </Group>
-      <div style={{ display: "flex", alignItems: "flex-end", gap: 2, height: 140, overflowX: "auto" }}>
-        {times.map((t) => (
-          <div key={t} title={`${t}: ${variants.map((v) => `${v} ${count(t, v)}`).join(", ")}`} style={{ flex: "1 0 8px", maxWidth: 40, display: "flex", flexDirection: "column-reverse", height: "100%", justifyContent: "flex-start" }}>
-            {variants.map((v) => (
-              <div key={v} style={{ height: `${(100 * count(t, v)) / max}%`, background: `var(--mantine-color-${variantColor(variants, v)}-5)` }} />
-            ))}
-          </div>
-        ))}
-      </div>
-    </Card>
+    <Stack>
+      <SimpleGrid cols={{ base: 2, md: 3, xl: 6 }}>
+        <Stat label="Calls" value={k.calls} previous={prev?.calls} hint={`${num(k.served)} served`} />
+        <Stat label="Subjects" value={k.subjects} previous={prev?.subjects} hint={k.subjects ? "distinct ids" : "not logged, or none sent"} />
+        <Stat label="Failed" value={k.failed} previous={prev?.failed} goodWhen="down" hint={`${errRate.toFixed(errRate && errRate < 10 ? 1 : 0)}% of calls`} />
+        <Stat label="Flags" value={k.flags} goodWhen="none" hint="evaluated" />
+        <Stat label="API keys" value={k.keys} goodWhen="none" hint={`${num(k.clients)} client names`} />
+        <Stat label="Countries" value={k.countries} goodWhen="none" hint={`${num(k.ips)} addresses`} />
+      </SimpleGrid>
+      <Insights stats={s} period={period} />
+      <ChartCard title="Evaluations over time" hint="Served calls, stacked by the variant they got." right={<Group gap="xs">{variants.map((v) => <Badge key={v} variant="light" tt="none" color={colorOf(v)}>{v}</Badge>)}</Group>}>
+        <StackedColumns times={times} keys={variants} data={toMatrix(s.series.map((r) => ({ t: r.t, count: r.count, key: r.variant })))} bucket={bucket} colorOf={colorOf} />
+      </ChartCard>
+      {k.failed > 0 && (
+        <ChartCard title="Failed calls over time" hint="Unknown flags and wrong kinds: authorized callers that got an error.">
+          <StackedColumns times={times} keys={["count"]} data={toMatrix(s.failed_series)} bucket={bucket} colorOf={() => "red"} height={110} />
+        </ChartCard>
+      )}
+      <SimpleGrid cols={{ base: 1, lg: 2 }}>
+        <ChartCard title="Variants served">
+          <Donut items={s.by_variant} colorOf={colorOf} />
+        </ChartCard>
+        <ChartCard title="Outcomes" hint="Every call, including the ones that got an error.">
+          <Donut items={s.by_outcome} colorOf={(key) => (key === "ok" ? "teal" : "red")} />
+        </ChartCard>
+      </SimpleGrid>
+    </Stack>
+  );
+}
+
+function Results({ s, variants }: { s: Stats; variants: string[] }) {
+  const total = s.total;
+  return (
+    <Stack>
+      <Text size="sm" c="dimmed">
+        How the variants came out, for every group of callers. Each bar adds up to 100% of that group's served calls. Compare them with the splits you configured to see whether a rollout is landing as planned.
+      </Text>
+      <SimpleGrid cols={{ base: 1, lg: 2 }}>
+        <ChartCard title="By flag" hint="Top 20 flags by calls">
+          <VariantSplits rows={s.flag_variants} variants={variants} />
+        </ChartCard>
+        <ChartCard title="By environment">
+          <VariantSplits rows={s.env_variants} variants={variants} />
+        </ChartCard>
+        <ChartCard title="By plan" hint="Only calls that sent a plan">
+          <VariantSplits rows={s.plan_variants} variants={variants} empty="No call sent a plan." />
+        </ChartCard>
+        <ChartCard title="By country" hint="Top 10 countries; only calls that sent one">
+          <VariantSplits rows={s.country_variants} variants={variants} empty="No call sent a country." />
+        </ChartCard>
+        <ChartCard title="By region" hint="Registered aliases are shown as the canonical region.">
+          <VariantSplits rows={s.region_variants} variants={variants} empty="No call sent a region." />
+        </ChartCard>
+        <ChartCard title="Why each variant was served" hint="The reason recorded with each evaluation">
+          <Table verticalSpacing={4}>
+            <Table.Tbody>
+              {s.by_reason.map((r) => (
+                <Table.Tr key={r.key}>
+                  <Table.Td>
+                    <Code>{r.key}</Code>
+                  </Table.Td>
+                  <Table.Td>
+                    <Text size="xs" c="dimmed">
+                      {REASONS[r.key ?? ""] ?? ""}
+                    </Text>
+                  </Table.Td>
+                  <Table.Td ta="right">
+                    <Text size="xs" ff="monospace">
+                      {num(r.count)} · {pct(r.count, total, 1)}
+                    </Text>
+                  </Table.Td>
+                </Table.Tr>
+              ))}
+            </Table.Tbody>
+          </Table>
+        </ChartCard>
+      </SimpleGrid>
+      <ChartCard title="Config versions served" hint="Which version of each flag's config answered. A version that keeps appearing after a change means a stale cache or an old service.">
+        <Ranking rows={s.by_version} color="grape" />
+      </ChartCard>
+    </Stack>
+  );
+}
+
+function Audience({ s }: { s: Stats }) {
+  const located = s.by_continent.filter((c) => c.key !== "unknown");
+  return (
+    <Stack>
+      <Text size="sm" c="dimmed">
+        Where calls come from, as far as callers say. Country, region and plan are only known when your service sends them with the evaluation.
+      </Text>
+      <SimpleGrid cols={{ base: 1, lg: 2 }}>
+        <ChartCard title="Continents" hint="Countries rolled up with the built-in country groups">
+          <Donut items={s.by_continent.map((c) => ({ ...c, key: c.key === "unknown" ? "no country" : c.key }))} empty="No call sent a country." colorOf={(_, i) => seriesColor(i)} />
+          {!located.length && s.total > 0 && (
+            <Text size="xs" c="dimmed" mt="xs">
+              Send `country` with evaluations to see this.
+            </Text>
+          )}
+        </ChartCard>
+        <ChartCard title="Plans">
+          <Donut items={s.by_plan.map((c) => ({ ...c, key: c.key ?? "no plan" }))} empty="No data" colorOf={(_, i) => seriesColor(i + 3)} />
+        </ChartCard>
+        <ChartCard title="Countries" hint="Top 50">
+          <Ranking rows={s.by_country} color="teal" nullLabel="no country sent" total={s.total} />
+        </ChartCard>
+        <ChartCard title="Regions" hint="Aliases are counted under the canonical region.">
+          <Ranking rows={s.by_region} color="cyan" nullLabel="no region sent" total={s.total} />
+        </ChartCard>
+      </SimpleGrid>
+    </Stack>
+  );
+}
+
+function Usage({ s }: { s: Stats }) {
+  return (
+    <Stack>
+      <ChartCard title="When calls arrive" hint="Weekday and hour of day, UTC. Darker means more calls.">
+        <Heatmap cells={s.heatmap} />
+      </ChartCard>
+      <SimpleGrid cols={{ base: 1, lg: 2 }}>
+        <ChartCard title="Flags" hint="Top 20 by calls">
+          <Ranking rows={s.by_flag} color="blue" total={s.total} />
+        </ChartCard>
+        <ChartCard title="Environments">
+          <Ranking rows={s.by_env} color="violet" total={s.total} />
+        </ChartCard>
+        <ChartCard title="API keys">
+          <Ranking rows={s.by_key} color="orange" nullLabel="dashboard (no key)" total={s.total} />
+        </ChartCard>
+        <ChartCard title="Clients" hint="Key and X-Client-Name header">
+          <Ranking rows={s.by_client} color="pink" total={s.total} />
+        </ChartCard>
+        <ChartCard title="Source addresses" hint="As seen by the server; see ABACUS_TRUSTED_PROXY_HOPS behind a proxy.">
+          <Ranking rows={s.by_ip} color="gray" nullLabel="unknown" total={s.total} />
+        </ChartCard>
+        <ChartCard title="Attempts" hint="Calls that sent an attempt number, used by rotation strategies">
+          <Ranking rows={s.by_attempt.filter((a) => a.key !== null)} color="lime" total={s.total} />
+        </ChartCard>
+      </SimpleGrid>
+    </Stack>
+  );
+}
+
+function Changes({ c, since, bucket }: { c: ChangeActivity; since: Date; bucket: "hour" | "day" }) {
+  const times = useMemo(() => buckets(since, new Date(), bucket), [since, bucket]);
+  if (!c.total) return <EmptyState icon={IconEdit} title="No changes in this period" text="Edits, promotions, approvals and user changes in this namespace show up here." />;
+  return (
+    <Stack>
+      <ChartCard title={`${num(c.total)} changes over time`} hint="From the audit log. Who changed what, rather than who asked for what.">
+        <StackedColumns times={times} keys={["count"]} data={toMatrix(c.series)} bucket={bucket} colorOf={() => "grape"} height={140} />
+      </ChartCard>
+      <SimpleGrid cols={{ base: 1, lg: 2 }}>
+        <ChartCard title="By kind of change">
+          <Ranking rows={c.by_action} color="grape" total={c.total} />
+        </ChartCard>
+        <ChartCard title="By person or key">
+          <Ranking rows={c.by_actor} color="blue" total={c.total} />
+        </ChartCard>
+        <ChartCard title="Most changed flags">
+          <Ranking rows={c.by_flag.filter((f) => f.key)} color="teal" total={c.total} />
+        </ChartCard>
+        <ChartCard title="By environment">
+          <Ranking rows={c.by_env.filter((f) => f.key)} color="violet" total={c.total} />
+        </ChartCard>
+      </SimpleGrid>
+    </Stack>
   );
 }
 
@@ -81,12 +253,17 @@ export default function Analytics() {
   const envs = useEnvironments();
   const flags = useFlags(ns);
   const r = RANGES[range];
-  const since = new Date(Math.floor(Date.now() / 60e3) * 60e3 - r.ms).toISOString();
-
+  const sinceMs = Math.floor(Date.now() / 60e3) * 60e3 - r.ms;
+  const since = new Date(sinceMs).toISOString();
   const stats = useQuery({
     queryKey: ["analytics", ns, env, flag, range, noTest],
     queryFn: () => get<Stats>(`/v1/analytics?${qs({ namespace: ns, env, flag, since, bucket: r.bucket, exclude_test: noTest })}`),
     refetchInterval: 30_000,
+  });
+  const changes = useQuery({
+    queryKey: ["analytics-changes", ns, env, flag, range],
+    queryFn: () => get<ChangeActivity>(`/v1/analytics/changes?${qs({ namespace: ns, env, flag, since, bucket: r.bucket })}`),
+    refetchInterval: 60_000,
   });
   const unknown = useQuery({
     queryKey: ["unknown-flags", ns, env, range],
@@ -103,9 +280,13 @@ export default function Analytics() {
   const usedNames = new Set((usage.data ?? []).map((u) => u.key_name));
   const idle = (keys.data ?? []).filter((k) => !k.revoked && !k.expired && !usedNames.has(k.name));
   const s = stats.data;
+  // sorted, so a variant keeps its colour from one refresh to the next
+  const variants = (s?.by_variant ?? []).map((v) => v.key ?? "").sort();
+  const period = r.label.toLowerCase();
+  const sinceDate = new Date(sinceMs);
   return (
     <Stack>
-      <PageHeader title="Analytics" description="How your flags are being evaluated, and who is asking for flags that do not exist." />
+      <PageHeader title="Analytics" description="Who evaluates your flags, what they get, where from and when, what changed, and who is asking for flags that do not exist." />
       <Group align="flex-end" wrap="wrap">
         <Select label="Namespace" w={170} allowDeselect={false} data={namespaces} value={ns} onChange={(v) => { if (v) { setNs(v); setFlag(null); } }} />
         <Select label="Environment" w={160} clearable placeholder="All" data={envs.data ?? []} value={env} onChange={setEnv} />
@@ -113,37 +294,31 @@ export default function Analytics() {
         <Select label="Period" w={160} allowDeselect={false} data={Object.entries(RANGES).map(([value, x]) => ({ value, label: x.label }))} value={range} onChange={(v) => v && setRange(v)} />
         <Switch label="Hide test calls" checked={noTest} onChange={(e) => setNoTest(e.currentTarget.checked)} mb={6} />
       </Group>
+      {stats.isError && <Alert color="red">{stats.error.message}</Alert>}
       <Tabs defaultValue="overview" keepMounted={false}>
         <Tabs.List mb="md">
-          <Tabs.Tab value="overview" leftSection={<IconChartBar size={14} />}>Evaluations</Tabs.Tab>
+          <Tabs.Tab value="overview" leftSection={<IconChartBar size={14} />}>Overview</Tabs.Tab>
+          <Tabs.Tab value="results" leftSection={<IconTargetArrow size={14} />}>Results</Tabs.Tab>
+          <Tabs.Tab value="audience" leftSection={<IconWorld size={14} />}>Audience</Tabs.Tab>
+          <Tabs.Tab value="usage" leftSection={<IconChartBar size={14} />}>Usage</Tabs.Tab>
+          <Tabs.Tab value="changes" leftSection={<IconEdit size={14} />}>Changes</Tabs.Tab>
+          <Tabs.Tab value="keys" leftSection={<IconKey size={14} />}>API keys</Tabs.Tab>
           <Tabs.Tab value="unknown" leftSection={<IconFlagOff size={14} />} rightSection={unknown.data?.length ? <Badge size="xs" color="red">{unknown.data.length}</Badge> : undefined}>
             Unknown flags
           </Tabs.Tab>
-          <Tabs.Tab value="keys" leftSection={<IconKey size={14} />}>API keys</Tabs.Tab>
         </Tabs.List>
-        <Tabs.Panel value="overview">
-          {stats.isError && <Alert color="red">{stats.error.message}</Alert>}
-          {s && s.total === 0 && <EmptyState icon={IconChartBar} title="No evaluations in this period" text="Calls to /v1/evaluate show up here." />}
-          {s && s.total > 0 && (
-            <Stack>
-              <Card>
-                <Text size="xs" c="dimmed">Evaluations</Text>
-                <Text fz={28} fw={700}>{s.total.toLocaleString()}</Text>
-              </Card>
-              <Series stats={s} />
-              <SimpleGrid cols={{ base: 1, md: 2, xl: 3 }}>
-                <Breakdown title="By variant" rows={s.by_variant} />
-                <Breakdown title="By reason" rows={s.by_reason} />
-                <Breakdown title="By flag" rows={s.by_flag} />
-                <Breakdown title="By environment" rows={s.by_env} />
-                <Breakdown title="By API key" rows={s.by_key} />
-                <Breakdown title="By country" rows={s.by_country} />
-                <Breakdown title="By region" rows={s.by_region} />
-                <Breakdown title="By plan" rows={s.by_plan} />
-                <Breakdown title="By key / client name" rows={s.by_client} />
-              </SimpleGrid>
-            </Stack>
-          )}
+        {(["overview", "results", "audience", "usage"] as const).map((tab) => (
+          <Tabs.Panel key={tab} value={tab}>
+            {s && s.kpis.calls === 0 && <EmptyState icon={IconChartBar} title="No evaluations in this period" text="Calls to /v1/evaluate show up here." />}
+            {s && s.kpis.calls > 0 && tab === "overview" && <Overview s={s} since={sinceDate} bucket={r.bucket} variants={variants} period={period} />}
+            {s && s.kpis.calls > 0 && tab === "results" && <Results s={s} variants={variants} />}
+            {s && s.kpis.calls > 0 && tab === "audience" && <Audience s={s} />}
+            {s && s.kpis.calls > 0 && tab === "usage" && <Usage s={s} />}
+          </Tabs.Panel>
+        ))}
+        <Tabs.Panel value="changes">
+          {changes.isError && <Alert color="red">{changes.error.message}</Alert>}
+          {changes.data && <Changes c={changes.data} since={sinceDate} bucket={r.bucket} />}
         </Tabs.Panel>
         <Tabs.Panel value="keys">
           <Text size="sm" c="dimmed" mb="sm">

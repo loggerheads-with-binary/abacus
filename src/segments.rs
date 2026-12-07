@@ -172,7 +172,7 @@ pub async fn load_for(
 fn view(name: &str, st: &Stored) -> Value {
     json!({
         "name": name, "description": st.description,
-        "countries": st.def.countries, "regions": st.def.regions, "plans": st.def.plans,
+        "countries": st.def.countries, "country_groups": st.def.country_groups, "regions": st.def.regions, "plans": st.def.plans,
         "segments": st.def.segments, "negate": st.def.negate,
     })
 }
@@ -242,6 +242,7 @@ fn check_body(b: &mut Body) -> Result<(), AppError> {
     }
     for l in [
         &mut b.def.countries,
+        &mut b.def.country_groups,
         &mut b.def.regions,
         &mut b.def.plans,
         &mut b.def.segments,
@@ -299,6 +300,7 @@ async fn apply(
             return Err(bad(&format!("'{}' appears more than once", b.name)));
         }
     }
+    crate::geo::check_groups(c, items.iter().flat_map(|b| &b.def.country_groups)).await?;
     let tx = c
         .transaction_with_behavior(TransactionBehavior::Immediate)
         .await?;
@@ -542,12 +544,14 @@ mod tests {
             rules: vec![Rule {
                 description: String::new(),
                 countries: vec![],
+                country_groups: vec![],
                 regions: vec![],
                 plans: vec![],
                 segments: segments.iter().map(|s| s.to_string()).collect(),
                 negate: false,
                 variant: Some("true".into()),
                 buckets: None,
+                strategy: None,
             }],
         }
     }

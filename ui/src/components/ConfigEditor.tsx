@@ -214,7 +214,7 @@ export function ConfigEditor({ flag, env, existing, locked, extraTabs = [] }: Pr
                 Serve a variant by country, region or plan. Rules run in order after overrides and before the strategy; the first match wins. Within a rule every
                 filled list must match (any value in a list). Your service sends country, region and plan with each evaluation.
               </Text>
-              <TargetingEditor ns={flag.namespace} keys={keys} value={cfg.rules ?? []} onChange={(r) => setCfg({ ...cfg, rules: r.length ? r : undefined })} />
+              <TargetingEditor flag={flag} value={cfg.rules ?? []} onChange={(r) => setCfg({ ...cfg, rules: r.length ? r : undefined })} />
             </Paper>
           </Fields>
         </Tabs.Panel>

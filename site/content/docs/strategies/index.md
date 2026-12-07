@@ -22,7 +22,7 @@ Before any strategy runs, the [config](/docs/flags/#config-fields) is checked in
 
 1. `enabled: false` returns `off_variant` (reason `disabled`).
 2. An entry in `overrides` for the request's `subject_id` returns that variant (reason `override`).
-3. The first matching [targeting rule](/docs/targeting/) (country, region, plan) returns its variant (reason `rule` or `rule_percentage`).
+3. The first matching [targeting rule](/docs/targeting/) (country, country group, region, plan, segment) serves its variant, its percentage split or runs its own strategy (reason `rule`, `rule_percentage` or `rule_strategy`).
 4. The strategy runs.
 
 ## Choosing one
@@ -34,8 +34,10 @@ Before any strategy runs, the [config](/docs/flags/#config-fields) is checked in
 - On during business hours, every day, in a given time zone: [window](/docs/strategies/window/).
 - Pin an environment to one value: [static](/docs/strategies/static/).
 
+Every strategy above also works inside a [targeting rule](/docs/targeting/#strategies-in-rules), for just the regions, countries or plans the rule matches.
+
 Percentage-style strategies are **sticky by default**: the variant is a pure function of the id, the [salt](/docs/glossary/#salt) and the weights, with nothing stored. See [how bucketing works](/docs/bucketing/). For worked examples, see [recipes](/docs/recipes/).
 
 ## Not supported
 
-There is no attribute or segment targeting (country, plan and so on), no mutually exclusive experiment groups and no persisted assignments. See [limitations](/docs/limitations/).
+There are no mutually exclusive experiment groups and no persisted assignments. See [limitations](/docs/limitations/).

@@ -7,6 +7,7 @@ mod cache;
 mod db;
 mod error;
 mod eval;
+mod geo;
 mod keys;
 #[cfg(feature = "email")]
 mod mail;

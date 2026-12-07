@@ -1,6 +1,6 @@
 import { Badge, Button, Card, Group, Modal, PasswordInput, SegmentedControl, Select, Skeleton, Stack, Switch, Table, TagsInput, Text, TextInput, Title, Tooltip } from "@mantine/core";
 import { useDebouncedValue, useDisclosure } from "@mantine/hooks";
-import { IconPlus, IconSearch, IconTrash, IconWand } from "@tabler/icons-react";
+import { IconPencil, IconPlus, IconSearch, IconTrash, IconWand } from "@tabler/icons-react";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
 import { del, patch, post } from "../api";
@@ -8,9 +8,42 @@ import { useAuth } from "../auth";
 import { useEnvironments, useNamespaces, usePaged } from "../hooks";
 import { Pager } from "../components/kit/Pager";
 import { EmptyState } from "../components/ui";
-import type { User } from "../types";
+import type { Perms, User } from "../types";
 import { describeScope, fmtTime, notifyError, notifyOk, randomPassword } from "../util";
 import { UserAvatar } from "../components/UserAvatar";
+
+type PermForm = { namespaces: string[]; environments: string[]; edit_namespaces: string[] | undefined; edit_environments: string[] | undefined; write: boolean; approval_envs: string[]; add_users: boolean; delete_users: boolean; approve: boolean };
+
+/** The permission inputs shared by creating and editing a user. */
+function PermissionFields<T extends PermForm>({ f, set, mp, namespaces, environments, approveLocked }: { f: T; set: <K extends keyof T>(k: K, v: T[K]) => void; mp: Perms; namespaces: string[]; environments: string[]; approveLocked?: boolean }) {
+  return (
+    <>
+      <Text size="xs" c="dimmed">
+        You can only grant what you hold yourself: namespaces {describeScope(mp.namespaces)}, environments {describeScope(mp.environments)}
+        {mp.write ? ", editing" : ", read only"}.
+        {mp.approval_envs.length > 0 && ` Your approval requirement (${mp.approval_envs.join(", ")}) is inherited automatically.`}
+      </Text>
+      <TagsInput label="Namespaces" description="Names, or * for all." placeholder="Pick or type, then Enter" data={["*", ...namespaces]} value={f.namespaces} onChange={(v) => set("namespaces", v)} />
+      <TagsInput label="Environments" placeholder="Pick or type, then Enter" data={["*", ...environments]} value={f.environments} onChange={(v) => set("environments", v)} />
+      <TagsInput label="Can edit in namespaces" description="Read scope above is the default. Narrow it to allow editing only some." placeholder="Same as read scope" data={["*", ...namespaces]} value={f.edit_namespaces ?? f.namespaces} onChange={(v) => set("edit_namespaces", v)} />
+      <TagsInput label="Can edit in environments" description="Read scope above is the default. Needs 'Can edit flags'." placeholder="Same as read scope" data={["*", ...environments]} value={f.edit_environments ?? f.environments} onChange={(v) => set("edit_environments", v)} />
+      <TagsInput
+        label="Needs approval for"
+        description="Promotions into these environments wait for another user's approval, and direct edits there are blocked."
+        placeholder="None"
+        data={environments}
+        value={Array.from(new Set([...f.approval_envs, ...mp.approval_envs]))}
+        onChange={(v) => set("approval_envs", v)}
+      />
+      <Group>
+        <Switch label="Can edit flags" checked={f.write} disabled={!mp.write} onChange={(e) => set("write", e.currentTarget.checked)} />
+        <Switch label="Can add users" checked={f.add_users} disabled={!mp.add_users} onChange={(e) => set("add_users", e.currentTarget.checked)} />
+        <Switch label="Can delete users" checked={f.delete_users} disabled={!mp.delete_users} onChange={(e) => set("delete_users", e.currentTarget.checked)} />
+        <Switch label="Can approve" checked={f.approve} disabled={!mp.approve || approveLocked} onChange={(e) => set("approve", e.currentTarget.checked)} />
+      </Group>
+    </>
+  );
+}
 
 function AddUserModal({ opened, onClose }: { opened: boolean; onClose: () => void }) {
   const { isAdmin, user: me } = useAuth();
@@ -75,29 +108,7 @@ function AddUserModal({ opened, onClose }: { opened: boolean; onClose: () => voi
         />
         {f.role === "user" && (
           <>
-            <Text size="xs" c="dimmed">
-              You can only grant what you hold yourself: namespaces {describeScope(mp.namespaces)}, environments {describeScope(mp.environments)}
-              {mp.write ? ", editing" : ", read only"}.
-              {mp.approval_envs.length > 0 && ` Your approval requirement (${mp.approval_envs.join(", ")}) is inherited automatically.`}
-            </Text>
-            <TagsInput label="Namespaces" description="Names, or * for all." placeholder="Pick or type, then Enter" data={["*", ...(ns.data ?? [])]} value={f.namespaces} onChange={(v) => set("namespaces", v)} />
-            <TagsInput label="Environments" placeholder="Pick or type, then Enter" data={["*", ...(envs.data ?? [])]} value={f.environments} onChange={(v) => set("environments", v)} />
-            <TagsInput label="Can edit in namespaces" description="Read scope above is the default. Narrow it to allow editing only some." placeholder="Same as read scope" data={["*", ...(ns.data ?? [])]} value={f.edit_namespaces ?? f.namespaces} onChange={(v) => set("edit_namespaces", v)} />
-            <TagsInput label="Can edit in environments" description="Read scope above is the default. Needs 'Can edit flags'." placeholder="Same as read scope" data={["*", ...(envs.data ?? [])]} value={f.edit_environments ?? f.environments} onChange={(v) => set("edit_environments", v)} />
-            <TagsInput
-              label="Needs approval for"
-              description="Promotions into these environments wait for another user's approval, and direct edits there are blocked."
-              placeholder="None"
-              data={envs.data ?? []}
-              value={Array.from(new Set([...f.approval_envs, ...mp.approval_envs]))}
-              onChange={(v) => set("approval_envs", v)}
-            />
-            <Group>
-              <Switch label="Can edit flags" checked={f.write} disabled={!mp.write} onChange={(e) => set("write", e.currentTarget.checked)} />
-              <Switch label="Can add users" checked={f.add_users} disabled={!mp.add_users} onChange={(e) => set("add_users", e.currentTarget.checked)} />
-              <Switch label="Can delete users" checked={f.delete_users} disabled={!mp.delete_users} onChange={(e) => set("delete_users", e.currentTarget.checked)} />
-              <Switch label="Can approve" checked={f.approve} disabled={!mp.approve} onChange={(e) => set("approve", e.currentTarget.checked)} />
-            </Group>
+            <PermissionFields f={f} set={set} mp={mp} namespaces={ns.data ?? []} environments={envs.data ?? []} />
           </>
         )}
         <Group justify="flex-end">
@@ -113,10 +124,72 @@ function AddUserModal({ opened, onClose }: { opened: boolean; onClose: () => voi
   );
 }
 
+/** Changes what an existing user may do from their next request on. Their sessions and API keys are left as they are. */
+function EditPermissionsModal({ user, onClose }: { user: User; onClose: () => void }) {
+  const { isAdmin, user: me } = useAuth();
+  const qc = useQueryClient();
+  const ns = useNamespaces();
+  const envs = useEnvironments();
+  const p = user.permissions;
+  const same = (a: string[], b: string[]) => a.join("\n") === b.join("\n");
+  const [f, setF] = useState<PermForm>({
+    namespaces: p.namespaces,
+    environments: p.environments,
+    edit_namespaces: same(p.edit_namespaces, p.namespaces) ? undefined : p.edit_namespaces,
+    edit_environments: same(p.edit_environments, p.environments) ? undefined : p.edit_environments,
+    write: p.write,
+    approval_envs: p.approval_envs,
+    add_users: p.add_users,
+    delete_users: p.delete_users,
+    approve: p.approve,
+  });
+  const set = <K extends keyof PermForm>(k: K, v: PermForm[K]) => setF({ ...f, [k]: v });
+  const m = useMutation({
+    mutationFn: () =>
+      patch(`/v1/users/${user.username}`, {
+        namespaces: f.namespaces,
+        environments: f.environments,
+        edit_namespaces: f.edit_namespaces ?? f.namespaces,
+        edit_environments: f.edit_environments ?? f.environments,
+        write: f.write,
+        approval_envs: f.approval_envs,
+        add_users: f.add_users,
+        delete_users: f.delete_users,
+        // the approve switch is the admins' own
+        ...(isAdmin && f.approve !== p.approve ? { approve: f.approve } : {}),
+      }),
+    onSuccess: () => {
+      notifyOk(`${user.username}'s new permissions apply from their next request.`, "Permissions updated");
+      void qc.invalidateQueries({ queryKey: ["users"] });
+      onClose();
+    },
+    onError: (e) => notifyError(e, "Could not update permissions"),
+  });
+  return (
+    <Modal opened onClose={onClose} title={`Permissions for ${user.name || user.username}`} size="lg">
+      <Stack>
+        <PermissionFields f={f} set={set} mp={me!.permissions} namespaces={ns.data ?? []} environments={envs.data ?? []} approveLocked={!isAdmin} />
+        <Text size="xs" c="dimmed">
+          Takes effect from their next request. Sessions stay signed in, and API keys they already made keep the scope they were created with.
+        </Text>
+        <Group justify="flex-end">
+          <Button variant="subtle" onClick={onClose}>
+            Cancel
+          </Button>
+          <Button loading={m.isPending} disabled={!f.namespaces.length && !f.environments.length} onClick={() => m.mutate()}>
+            Save permissions
+          </Button>
+        </Group>
+      </Stack>
+    </Modal>
+  );
+}
+
 export default function Users() {
   const { user: me, isAdmin } = useAuth();
   const qc = useQueryClient();
   const [adding, a] = useDisclosure();
+  const [editing, setEditing] = useState<User | null>(null);
   const [search, setSearch] = useState("");
   const [term] = useDebouncedValue(search.trim(), 300);
   const [role, setRole] = useState("all");
@@ -147,7 +220,7 @@ export default function Users() {
         <div>
           <Title order={2}>Users</Title>
           <Text size="sm" c="dimmed">
-            You can add and delete users whose permissions are no greater than yours.
+            You can add, edit and delete users whose permissions are no greater than yours.
           </Text>
         </div>
         <Button leftSection={<IconPlus size={16} />} disabled={!(isAdmin || mp.add_users)} onClick={a.open}>
@@ -203,6 +276,7 @@ export default function Users() {
         <Table.Tbody>
           {(q.data?.items ?? []).map((u) => {
             const p = u.permissions;
+            const editable = (isAdmin || mp.add_users) && u.id !== me!.id && u.role === "user";
             const deletable = (isAdmin || mp.delete_users) && u.id !== me!.id && u.role !== "super_admin";
             return (
               <Table.Tr key={u.id}>
@@ -283,6 +357,11 @@ export default function Users() {
                   </Text>
                 </Table.Td>
                 <Table.Td>
+                  {editable && (
+                    <Button size="compact-xs" variant="subtle" leftSection={<IconPencil size={14} />} onClick={() => setEditing(u)}>
+                      Permissions
+                    </Button>
+                  )}
                   {deletable && (
                     <Button
                       size="compact-xs"
@@ -312,6 +391,7 @@ export default function Users() {
       </Card>
       <Pager data={q.data} page={q.page} onPage={q.setPage} perPage={perPage} onPerPage={setPerPage} noun="users" />
       {a && <AddUserModal opened={adding} onClose={a.close} />}
+      {editing && <EditPermissionsModal key={editing.id} user={editing} onClose={() => setEditing(null)} />}
     </Stack>
   );
 }

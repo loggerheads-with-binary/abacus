@@ -59,6 +59,7 @@ const KINDS: &[(&str, &[&str])] = &[
     ("api_keys", &["api_keys"]),
     ("flags", &["flags", "flag_configs", "tags", "flag_tags"]),
     ("schemas", &["json_schemas"]),
+    ("geo", &["regions", "region_aliases", "country_groups"]),
     (
         "other",
         &[
@@ -76,7 +77,7 @@ fn tables(p: &Principal, kind: &str) -> Result<&'static [&'static str], AppError
     let (_, t) = KINDS
         .iter()
         .find(|(k, _)| *k == kind)
-        .ok_or_else(|| bad("kind must be one of users, api_keys, flags, schemas, other"))?;
+        .ok_or_else(|| bad("kind must be one of users, api_keys, flags, schemas, geo, other"))?;
     if matches!(kind, "users" | "api_keys") && p.user()?.role != "super_admin" {
         return Err(AppError::Denied(
             "only the super admin can export or import users and API keys".into(),
@@ -300,6 +301,7 @@ async fn import(
     )
     .await?;
     tx.commit().await?;
+    crate::geo::invalidate();
     if s.cache.enabled() {
         let mut rows = c.query("SELECT namespace, flag_key FROM flags", ()).await?;
         while let Some(r) = rows.next().await? {

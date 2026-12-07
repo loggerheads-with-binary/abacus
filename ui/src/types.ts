@@ -102,6 +102,8 @@ export interface Segment {
   name: string;
   description: string;
   countries: string[];
+  /** Names of country groups, built-in or custom. */
+  country_groups?: string[];
   regions: string[];
   plans: string[];
   /** Nested segments: the subject must also be in at least one of them. */
@@ -121,15 +123,39 @@ export interface Rule {
   description?: string;
   /** ISO 3166-1 alpha-2, e.g. "US". */
   countries?: string[];
-  /** Opaque sub-country or provider region, e.g. "US-CA" or "asia-south1". */
+  /** Names of country groups (built-in such as EU, NA, or custom); count as all their countries. */
+  country_groups?: string[];
+  /** Opaque sub-country or provider region, e.g. "US-CA" or "asia-south1". A registered region's aliases match too. */
   regions?: string[];
   plans?: string[];
   /** Names of segments in the flag's namespace; matches when the subject is in any. */
   segments?: string[];
   negate?: boolean;
-  /** Exactly one of variant / buckets. */
+  /** Exactly one of variant / buckets / strategy. */
   variant?: string;
   buckets?: Bucket[];
+  /** Any strategy of the application, run for the subjects the rule matches. */
+  strategy?: Strategy;
+}
+
+/** A group of countries for rules: the built-in continents, AMERICAS, EU and EEA, or one an admin made. */
+export interface CountryGroup {
+  name: string;
+  description: string;
+  builtin: boolean;
+  countries: string[];
+  created_by?: string | null;
+  /** Custom groups only: flag configs and segments that use it. */
+  used_by?: string[];
+}
+
+/** A canonical region and the other names that mean the same place. */
+export interface Region {
+  name: string;
+  description: string;
+  aliases: string[];
+  created_by: string | null;
+  created_at: string;
 }
 
 /** A named JSON Schema A/B flags can be bound to. */
@@ -324,19 +350,59 @@ export interface AccessRow {
   plan: string | null;
 }
 
-type Count = { key: string | null; count: number };
+export type Count = { key: string | null; count: number };
+/** `key` x variant counts: how each flag, country, plan... was split between the variants served. */
+export type VariantSplit = { key: string; variant: string; count: number };
 export interface Stats {
   total: number;
+  kpis: {
+    served: number;
+    /** Every call, including unknown flags and wrong kinds. */
+    calls: number;
+    failed: number;
+    subjects: number;
+    flags: number;
+    keys: number;
+    ips: number;
+    clients: number;
+    countries: number;
+    first_seen: string | null;
+    last_seen: string | null;
+  };
+  /** The period of the same length just before this one; null without a start time. */
+  previous: { calls: number; failed: number; subjects: number } | null;
   series: { t: string; variant: string; count: number }[];
+  failed_series: { t: string; count: number }[];
+  /** Weekday (0 = Sunday) and hour of day, UTC. */
+  heatmap: { day: number; hour: number; count: number }[];
+  by_outcome: Count[];
   by_variant: Count[];
   by_reason: Count[];
   by_flag: Count[];
   by_env: Count[];
   by_key: Count[];
   by_country: Count[];
+  by_continent: Count[];
   by_region: Count[];
   by_plan: Count[];
+  by_ip: Count[];
+  by_attempt: Count[];
+  by_version: Count[];
   by_client: Count[];
+  flag_variants: VariantSplit[];
+  country_variants: VariantSplit[];
+  region_variants: VariantSplit[];
+  plan_variants: VariantSplit[];
+  env_variants: VariantSplit[];
+}
+
+export interface ChangeActivity {
+  total: number;
+  series: { t: string; count: number }[];
+  by_action: Count[];
+  by_actor: Count[];
+  by_flag: Count[];
+  by_env: Count[];
 }
 
 export interface UnknownFlagRow {

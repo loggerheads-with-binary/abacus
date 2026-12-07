@@ -5,7 +5,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
 import { del, get, post, put } from "../api";
 import { useAuth } from "../auth";
-import { COUNTRIES, EU, PLANS, upper } from "../components/TargetingEditor";
+import { CountryPicker, PLANS, uniq } from "../components/TargetingEditor";
 import { EmptyState, PageHeader } from "../components/ui";
 import { useSegments } from "../hooks";
 import { useNs } from "../ns";
@@ -22,12 +22,13 @@ function Editor({ ns, segment, onClose }: { ns: string; segment: Segment | null;
   const [name, setName] = useState(segment?.name ?? "");
   const [description, setDescription] = useState(segment?.description ?? "");
   const [countries, setCountries] = useState(segment?.countries ?? []);
+  const [groups, setGroups] = useState(segment?.country_groups ?? []);
   const [regions, setRegions] = useState(segment?.regions ?? []);
   const [plans, setPlans] = useState(segment?.plans ?? []);
-  const empty = !countries.length && !regions.length && !plans.length && !nested.length;
+  const empty = !countries.length && !groups.length && !regions.length && !plans.length && !nested.length;
   const m = useMutation({
     mutationFn: () => {
-      const body = { description, countries, regions, plans, segments: nested, negate };
+      const body = { description, countries, country_groups: groups, regions, plans, segments: nested, negate };
       return segment ? put(`/v1/namespaces/${ns}/segments/${segment.name}`, body) : post(`/v1/namespaces/${ns}/segments`, { name, ...body });
     },
     onSuccess: () => {
@@ -45,13 +46,8 @@ function Editor({ ns, segment, onClose }: { ns: string; segment: Segment | null;
         <Text size="xs" c="dimmed">
           A subject is in the segment when it matches every list you fill in (any value within a list). Leave a list empty for "any".
         </Text>
-        <Group align="flex-end" gap="xs">
-          <MultiSelect label="Countries" placeholder="Any country" searchable clearable style={{ flex: 1 }} data={COUNTRIES} value={countries} onChange={setCountries} />
-          <Button variant="default" size="xs" mb={4} onClick={() => setCountries([...new Set([...countries, ...EU])])}>
-            + EU 27
-          </Button>
-        </Group>
-        <TagsInput label="Regions" description="Sub-country or provider regions, e.g. US-CA, IN-KA, asia-south1. Type, then Enter." placeholder="Any region" value={regions} onChange={(r) => setRegions(upper(r))} />
+        <CountryPicker countries={countries} groups={groups} onChange={(c, g) => { setCountries(c); setGroups(g); }} />
+        <TagsInput label="Regions" description="Sub-country or provider regions, e.g. US-CA, IN-KA, asia-south1. Type, then Enter." placeholder="Any region" value={regions} onChange={(r) => setRegions(uniq(r))} />
         <TagsInput label="Plans" description="Exact plan names your service sends." placeholder="Any plan" data={PLANS} value={plans} onChange={setPlans} />
         <MultiSelect
           label="Nested segments"
@@ -192,6 +188,7 @@ export default function Segments() {
                 </Text>
               )}
               <Values label="Countries" values={s.countries} />
+              <Values label="Country groups" values={s.country_groups ?? []} />
               <Values label="Regions" values={s.regions} />
               <Values label="Plans" values={s.plans} />
               <Values label="Includes" values={s.segments} />

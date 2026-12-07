@@ -37,7 +37,7 @@ pub fn routes() -> Router<AppState> {
         .route("/v1/users", post(create_user).get(list_users))
         .route(
             "/v1/users/:username",
-            delete(delete_user).patch(set_approve),
+            delete(delete_user).patch(update_user),
         )
 }
 
@@ -683,29 +683,135 @@ async fn delete_user(State(s): State<AppState>, h: HeaderMap, Path(name): Path<S
     Ok(Json(json!({ "deleted": name })))
 }
 
+/// Every field is optional; what is missing stays as it is. Applies from the user's next request on.
 #[derive(Deserialize)]
-struct ApproveBody {
-    approve: bool,
+struct UpdateBody {
+    namespaces: Option<Vec<String>>,
+    environments: Option<Vec<String>>,
+    edit_namespaces: Option<Vec<String>>,
+    edit_environments: Option<Vec<String>>,
+    write: Option<bool>,
+    approval_envs: Option<Vec<String>>,
+    add_users: Option<bool>,
+    delete_users: Option<bool>,
+    approve: Option<bool>,
 }
-
-/// The global switch: an admin grants or revokes a user's approve access. Revoking takes effect on their next request.
-async fn set_approve(
+/// Changes a user's permissions after the fact. Nothing cascades: sessions and API keys they already made are left
+/// alone, and the new permissions are read on each later request. `approve` is the global approve switch and, as it
+/// always was, an admin's call (it works on admins too). The other fields only apply to role "user" and follow the
+/// rules of creating a user: you may only hand out what you hold yourself, and not edit someone who holds more than you.
+async fn update_user(
     State(s): State<AppState>,
     h: HeaderMap,
     Path(name): Path<String>,
-    Json(b): Json<ApproveBody>,
+    Json(b): Json<UpdateBody>,
 ) -> R {
     let p = authenticate(&s, &h).await?;
-    p.require_admin()?;
+    let me = p.user()?;
     let c = db::connect(&s.db).await?;
     let target = find_user(&c, "username", &name)
         .await?
         .ok_or_else(|| AppError::NotFound("user not found".into()))?;
-    c.execute(
-        "UPDATE users SET can_approve = ?1 WHERE id = ?2",
-        params![b.approve as i64, target.id.as_str()],
+    let perms_given = b.namespaces.is_some()
+        || b.environments.is_some()
+        || b.edit_namespaces.is_some()
+        || b.edit_environments.is_some()
+        || b.write.is_some()
+        || b.approval_envs.is_some()
+        || b.add_users.is_some()
+        || b.delete_users.is_some();
+    if b.approve.is_none() && !perms_given {
+        return Err(bad("nothing to change"));
+    }
+    if b.approve.is_some() {
+        p.require_admin()?;
+    }
+    let mut perms = target.perms.clone();
+    if perms_given {
+        if !(p.admin || p.perms.add_users) {
+            return Err(AppError::Denied(
+                "you may not change users' permissions".into(),
+            ));
+        }
+        if target.id == me.id {
+            return Err(bad("you cannot change your own permissions"));
+        }
+        if target.role != "user" {
+            return Err(bad(
+                "admins hold every permission; only users have permissions to change",
+            ));
+        }
+        if !target.perms.is_subset_of(&p.perms) {
+            return Err(AppError::Denied(
+                "that user holds permissions beyond yours".into(),
+            ));
+        }
+        for (what, l) in [
+            ("namespaces", &b.namespaces),
+            ("environments", &b.environments),
+            ("edit_namespaces", &b.edit_namespaces),
+            ("edit_environments", &b.edit_environments),
+            ("approval_envs", &b.approval_envs),
+        ] {
+            if let Some(l) = l {
+                check_list(what, l)?;
+            }
+        }
+        // an edit scope that equalled the read scope keeps following it, as it does at creation
+        let followed_ns = perms.edit_namespaces == perms.namespaces;
+        let followed_env = perms.edit_environments == perms.environments;
+        if let Some(v) = b.namespaces.clone() {
+            perms.namespaces = v;
+            if followed_ns && b.edit_namespaces.is_none() {
+                perms.edit_namespaces = perms.namespaces.clone();
+            }
+        }
+        if let Some(v) = b.environments.clone() {
+            perms.environments = v;
+            if followed_env && b.edit_environments.is_none() {
+                perms.edit_environments = perms.environments.clone();
+            }
+        }
+        perms.edit_namespaces = b.edit_namespaces.clone().unwrap_or(perms.edit_namespaces);
+        perms.edit_environments = b
+            .edit_environments
+            .clone()
+            .unwrap_or(perms.edit_environments);
+        perms.write = b.write.unwrap_or(perms.write);
+        perms.approval_envs = b.approval_envs.clone().unwrap_or(perms.approval_envs);
+        perms.add_users = b.add_users.unwrap_or(perms.add_users);
+        perms.delete_users = b.delete_users.unwrap_or(perms.delete_users);
+        if !perms.is_subset_of(&p.perms) {
+            return Err(AppError::Denied(
+                "a user can only be given permissions you hold yourself (and must inherit your approval requirements)".into(),
+            ));
+        }
+    }
+    let approve = b.approve.unwrap_or(target.perms.approve);
+    if !perms_given {
+        c.execute(
+            "UPDATE users SET can_approve = ?1 WHERE id = ?2",
+            params![approve as i64, target.id.as_str()],
+        )
+        .await?;
+    } else {
+        c.execute(
+        "UPDATE users SET namespaces = ?1, environments = ?2, access = ?3, approval_envs = ?4, add_users = ?5, delete_users = ?6, can_approve = ?7, edit_namespaces = ?8, edit_environments = ?9 WHERE id = ?10",
+        params![
+            serde_json::to_string(&perms.namespaces)?,
+            serde_json::to_string(&perms.environments)?,
+            if perms.write { "write" } else { "read" },
+            serde_json::to_string(&perms.approval_envs)?,
+            perms.add_users as i64,
+            perms.delete_users as i64,
+            approve as i64,
+            serde_json::to_string(&perms.edit_namespaces)?,
+            serde_json::to_string(&perms.edit_environments)?,
+            target.id.as_str()
+        ],
     )
     .await?;
+    }
     let after = find_user(&c, "id", &target.id)
         .await?
         .ok_or_else(|| AppError::Internal("user vanished".into()))?
@@ -713,24 +819,26 @@ async fn set_approve(
     db::audit(
         &c,
         &p.actor,
-        if b.approve {
-            "user.approve.grant"
-        } else {
-            "user.approve.revoke"
+        match (perms_given, b.approve) {
+            (false, Some(true)) => "user.approve.grant",
+            (false, _) => "user.approve.revoke",
+            _ => "user.update",
         },
         Target::default(),
         Some(&target.to_json()),
         Some(&after),
     )
     .await?;
-    notice::send(
-        &s,
-        &c,
-        Notice::UserAccessChanged(Access {
-            user: target,
-            granted: b.approve,
-        }),
-    )
-    .await;
+    if let Some(granted) = b.approve.filter(|a| *a != target.perms.approve) {
+        notice::send(
+            &s,
+            &c,
+            Notice::UserAccessChanged(Access {
+                user: target,
+                granted,
+            }),
+        )
+        .await;
+    }
     Ok(Json(after))
 }

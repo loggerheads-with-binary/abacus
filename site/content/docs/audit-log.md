@@ -36,6 +36,9 @@ Entries from actions with no namespace (users, API keys, environments, passkeys,
 | `config.promote:<from>:approval <id>` | A promotion applied by an [approval](/docs/approvals/); `actor` is the approver |
 | `approval.request`, `approval.approve`, `approval.reject`, `approval.cancel` | Approval lifecycle |
 | `user.create`, `user.delete` | [Users](/docs/users-and-roles/) |
+| `user.update`, `user.approve.grant`, `user.approve.revoke` | A user's [permissions were changed](/docs/users-and-roles/#changing-a-users-permissions); `old` and `new` hold the whole user |
+| `region.create`, `region.update`, `region.delete` | A [region and its aliases](/docs/targeting/#regions-and-aliases) |
+| `country_group.create`, `country_group.update`, `country_group.delete` | A custom [country group](/docs/targeting/#country-groups) |
 | `user.break_glass` | [Break-glass](/docs/users-and-roles/#break-glass-lost-super-admin-password), recorded with the actor `break-glass` |
 | `user.password_change`, `user.password_remove` | Own password, see [authentication](/docs/authentication/) |
 | `passkey.add`, `passkey.remove` | [Passkeys](/docs/authentication/#passkeys) |

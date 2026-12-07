@@ -55,6 +55,8 @@ tags:
     description: The two axes flags live on. Creating either needs an admin.
   - name: Segments
     description: Named, reusable groups of countries, regions and plans that targeting rules refer to.
+  - name: Targeting
+    description: Shared geography for targeting rules, namely country groups (continents, EU, custom) and regions with their aliases.
   - name: Promotion
     description: Copy configuration from one environment to another, with a dry-run preview.
   - name: Approvals
@@ -1000,9 +1002,18 @@ paths:
       operationId: analytics
       summary: Evaluation analytics
       description: |
-        Counts of served evaluations for a namespace (optionally one flag / environment): total, a time series per variant
-        (`bucket` = hour or day), and breakdowns by variant, reason, flag, environment, API key, country, region, plan and key/client name
-        (`by_country`, `by_region`, `by_plan`; `null` key = not sent).
+        Evaluation analytics for a namespace (optionally one flag / environment). Everything except `failed_series`, `by_outcome` and
+        the failure counts in `kpis` covers served evaluations only (outcome `ok`).
+
+        - `total`, `kpis` (calls including failures, failed, distinct subjects, flags, keys, addresses, client names, countries, first and last seen) and
+          `previous` (calls, failed and subjects of the period of the same length just before `since`; null without `since`).
+        - `series` (per variant) and `failed_series`, bucketed by `bucket` = hour or day, UTC.
+        - `heatmap`: calls per weekday (0 = Sunday) and hour of day, UTC.
+        - Breakdowns `by_outcome`, `by_variant`, `by_reason`, `by_flag`, `by_env`, `by_key`, `by_country`, `by_continent` (countries rolled up with the
+          built-in country groups; `unknown` = no country sent), `by_region` (aliases are logged as the canonical region), `by_plan`, `by_ip`,
+          `by_attempt`, `by_version`, `by_client`. A `null` key = not sent.
+        - Variant mix: `flag_variants`, `env_variants`, `country_variants`, `region_variants`, `plan_variants`, each a list of
+          `{ key, variant, count }` for the most frequent keys.
         **Access:** you can read the namespace; without `env`, only environments you can read are included.
       parameters:
         - { name: namespace, in: query, required: true, schema: { type: string } }
@@ -1014,6 +1025,24 @@ paths:
         - { name: exclude_test, in: query, schema: { type: boolean } }
       responses:
         '200': { description: Aggregates. }
+  /v1/analytics/changes:
+    get:
+      tags: [Access log]
+      operationId: changeActivity
+      summary: Change activity
+      description: |
+        Who changed what in a namespace, from the audit log: `total`, a `series` of changes per `bucket` (hour or day), and counts `by_action`,
+        `by_actor`, `by_flag` and `by_env` (`null` key = not tied to one). **Access:** you can read the namespace.
+      parameters:
+        - { name: namespace, in: query, required: true, schema: { type: string } }
+        - { name: flag, in: query, schema: { type: string } }
+        - { name: env, in: query, schema: { type: string }, description: 'This environment plus the entries that name none.' }
+        - { name: since, in: query, schema: { type: string, format: date-time } }
+        - { name: until, in: query, schema: { type: string, format: date-time } }
+        - { name: bucket, in: query, schema: { type: string, enum: [hour, day], default: day } }
+      responses:
+        '200': { description: Aggregates. }
+        '403': { $ref: '#/components/responses/Forbidden' }
   /v1/access-log/unknown-flags:
     get:
       tags: [Access log]
@@ -1402,20 +1431,41 @@ paths:
       - $ref: '#/components/parameters/Username'
     patch:
       tags: [Users]
-      operationId: setUserApprove
-      summary: Grant or revoke a user's approve access
+      operationId: updateUser
+      summary: Change a user's permissions
       description: |
-        The global switch for approvals: with `approve: false` the user can no longer approve or reject anything,
-        whatever environment lists they are on. Takes effect on their next request.
+        Updates the permissions of an existing user. Send only the fields to change. The new permissions apply from the user's
+        next request; nothing cascades: their sessions stay signed in and API keys they created keep the scope they were created with.
 
-        **Access:** admin only.
+        - `approve` is the global approval switch: with `false` the user can no longer approve or reject anything. **Admin only**, works on any role.
+        - The other fields follow the rules of creating a user: the target must be a plain `user` (admins hold everything), not yourself,
+          and must not hold more than you, and the result must not exceed your own permissions (`403` otherwise).
+          Changing `namespaces` or `environments` also moves `edit_namespaces` or `edit_environments` when those followed them, unless you send them.
+
+        **Access:** admin or `add_users` for the permission fields; admin for `approve`.
       requestBody:
         required: true
         content:
           application/json:
-            schema: { type: object, required: [approve], properties: { approve: { type: boolean } } }
+            schema:
+              type: object
+              minProperties: 1
+              properties:
+                namespaces: { type: array, items: { type: string } }
+                environments: { type: array, items: { type: string } }
+                edit_namespaces: { type: array, items: { type: string } }
+                edit_environments: { type: array, items: { type: string } }
+                write: { type: boolean }
+                approval_envs: { type: array, items: { type: string } }
+                add_users: { type: boolean }
+                delete_users: { type: boolean }
+                approve: { type: boolean }
+            example: { write: true, environments: [dev, staging] }
       responses:
         '200': { description: The updated user. }
+        '400': { description: Nothing to change, yourself, or an admin as target. }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { description: No such user. }
     delete:
       tags: [Users]
       operationId: deleteUser
@@ -1857,6 +1907,110 @@ paths:
         '422': { $ref: '#/components/responses/MalformedBody' }
 
   # ------------------------------------------------------------------ system & schemas
+  /v1/geo/groups:
+    get:
+      tags: [Targeting]
+      operationId: listCountryGroups
+      summary: List country groups
+      description: |
+        The built-in groups (`builtin: true`: the continents AF, AN, AS, EUROPE, NA, OC, SA, plus AMERICAS, EU and EEA) and the custom ones,
+        each with its countries. Custom groups also list `used_by`: the configs and segments that name them. In group names, `NA` is North America, not Namibia.
+        **Access:** any signed-in user or key.
+      responses:
+        '200': { description: Groups., content: { application/json: { schema: { type: array, items: { $ref: '#/components/schemas/CountryGroup' } } } } }
+    post:
+      tags: [Targeting]
+      operationId: createCountryGroup
+      summary: Create a custom country group
+      description: 'Names are 1-32 capital letters, digits, `-` or `_` and cannot reuse a built-in name. Global: a change reaches every rule that uses the group, in every environment, within seconds. **Access:** admin.'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/CountryGroupBody' }
+            example: { name: NORDICS, description: Nordic countries, countries: [SE, NO, DK, FI, IS] }
+      responses:
+        '200': { description: Created. }
+        '400': { description: Bad name, built-in name, or bad country code. }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '409': { description: The name exists. }
+  /v1/geo/groups/{name}:
+    parameters:
+      - { name: name, in: path, required: true, schema: { type: string } }
+    put:
+      tags: [Targeting]
+      operationId: updateCountryGroup
+      summary: Replace a custom group's description and countries
+      description: '**Access:** admin. Built-in groups cannot be changed.'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/CountryGroupBody' }
+      responses:
+        '200': { description: Saved. }
+        '404': { description: No such custom group. }
+    delete:
+      tags: [Targeting]
+      operationId: deleteCountryGroup
+      summary: Delete a custom group
+      description: '**Access:** admin. A group still named by a config or a segment is a `409` that lists them.'
+      responses:
+        '200': { description: Deleted. }
+        '404': { description: No such custom group. }
+        '409': { description: Still in use. }
+  /v1/geo/regions:
+    get:
+      tags: [Targeting]
+      operationId: listRegions
+      summary: List registered regions
+      description: 'Canonical regions with their aliases. **Access:** any signed-in user or key.'
+      responses:
+        '200': { description: Regions., content: { application/json: { schema: { type: array, items: { $ref: '#/components/schemas/Region' } } } } }
+    post:
+      tags: [Targeting]
+      operationId: createRegion
+      summary: Register a region with aliases
+      description: |
+        `name` is the canonical region (1-64 letters, digits, `-`, `_`, `.`). Each alias may also hold `/`, for example `Asia/Mumbai`.
+        Names and aliases are unique across all regions, ignoring case (`409` otherwise). From then on a caller that sends any of them
+        and a rule that lists any of them meet at the canonical name, and the access log and analytics record the canonical name.
+        **Access:** admin.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/RegionBody' }
+            example: { name: asia-south-1, description: Mumbai, aliases: [Mumbai, BOM, Asia/Mumbai] }
+      responses:
+        '200': { description: Created. }
+        '400': { description: Bad name or alias. }
+        '409': { description: A name or alias is taken. }
+  /v1/geo/regions/{name}:
+    parameters:
+      - { name: name, in: path, required: true, schema: { type: string } }
+    put:
+      tags: [Targeting]
+      operationId: updateRegion
+      summary: Replace a region's description and aliases
+      description: 'The canonical name cannot change. **Access:** admin.'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/RegionBody' }
+      responses:
+        '200': { description: Saved. }
+        '404': { description: No such region. }
+        '409': { description: An alias is taken. }
+    delete:
+      tags: [Targeting]
+      operationId: deleteRegion
+      summary: Delete a region and its aliases
+      description: 'Rules that listed an alias keep that text but no longer meet callers that send another spelling. **Access:** admin.'
+      responses:
+        '200': { description: Deleted. }
+        '404': { description: No such region. }
   /v1/tags:
     get:
       tags: [Flags]
@@ -2081,7 +2235,7 @@ paths:
         '200': { description: 'Sent: `{ sent_to }`.' }
   /v1/system/export/{kind}:
     parameters:
-      - { name: kind, in: path, required: true, schema: { type: string, enum: [users, api_keys, flags, schemas, other] } }
+      - { name: kind, in: path, required: true, schema: { type: string, enum: [users, api_keys, flags, schemas, geo, other] } }
     get:
       tags: [System]
       operationId: exportData
@@ -2093,7 +2247,7 @@ paths:
         '200': { description: 'A document `{ abacus_export, kind, exported_at, tables }`.' }
   /v1/system/import/{kind}:
     parameters:
-      - { name: kind, in: path, required: true, schema: { type: string, enum: [users, api_keys, flags, schemas, other] } }
+      - { name: kind, in: path, required: true, schema: { type: string, enum: [users, api_keys, flags, schemas, geo, other] } }
     post:
       tags: [System]
       operationId: importData
@@ -2502,12 +2656,14 @@ components:
       type: object
       description: |
         Matches when every non-empty list contains the subject's attribute (AND across lists, OR within one). `segments` counts as
-        one more list: the subject must be in any of the named segments. Needs at least one country, region, plan or segment, and
-        exactly one of `variant` or `buckets`. A rule naming a segment that no longer exists never matches, even with `negate`.
+        one more list: the subject must be in any of the named segments. `countries` and `country_groups` are one list: the subject's
+        country must be in either. Needs at least one country, country group, region, plan or segment, and exactly one of `variant`,
+        `buckets` or `strategy`. A rule naming a segment or country group that no longer exists never matches, even with `negate`.
       properties:
         description: { type: string }
         countries: { type: array, items: { type: string, pattern: '^[A-Z]{2}$' }, description: ISO 3166-1 alpha-2. }
-        regions: { type: array, items: { type: string, pattern: '^[A-Za-z0-9_.-]{1,64}$' }, description: Opaque sub-country or provider region identifier. }
+        country_groups: { type: array, maxItems: 50, items: { type: string, pattern: '^[A-Z0-9_-]{1,32}$' }, description: 'Names of country groups: built in (AF, AN, AS, EUROPE, NA, OC, SA, AMERICAS, EU, EEA) or custom (`/v1/geo/groups`). Must exist when the config is saved.' }
+        regions: { type: array, items: { type: string, pattern: '^[A-Za-z0-9_./-]{1,64}$' }, description: 'Opaque sub-country or provider region identifier. Compared ignoring case and through the region registry (`/v1/geo/regions`): a registered region and its aliases match the same callers.' }
         plans: { type: array, items: { type: string, pattern: '^[A-Za-z0-9_.-]{1,64}$' } }
         segments:
           type: array
@@ -2517,14 +2673,46 @@ components:
         negate: { type: boolean, default: false, description: Serve when the subject does not match. }
         variant: { type: string }
         buckets: { type: array, items: { $ref: '#/components/schemas/Bucket' }, description: Percentage split; needs `subject_id`. }
-
+        strategy: { allOf: [{ $ref: '#/components/schemas/Strategy' }], description: 'Any strategy (static, percentage, phased, rotation, scheduled, window), run for the subjects the rule matches, with the flag salt. Its inputs (`subject_id`, `attempt`) are required as for the flag strategy. Reported with reason `rule_strategy`.' }
+    CountryGroup:
+      type: object
+      required: [name, description, builtin, countries]
+      properties:
+        name: { type: string }
+        description: { type: string }
+        builtin: { type: boolean }
+        countries: { type: array, items: { type: string, pattern: '^[A-Z]{2}$' } }
+        used_by: { type: array, items: { type: string }, description: Custom groups only. }
+    CountryGroupBody:
+      type: object
+      required: [countries]
+      properties:
+        name: { type: string, description: Create only. }
+        description: { type: string, maxLength: 1000 }
+        countries: { type: array, minItems: 1, maxItems: 300, items: { type: string, pattern: '^[A-Za-z]{2}$' } }
+    Region:
+      type: object
+      required: [name, description, aliases]
+      properties:
+        name: { type: string }
+        description: { type: string }
+        aliases: { type: array, items: { type: string } }
+        created_by: { type: [string, 'null'] }
+        created_at: { type: string }
+    RegionBody:
+      type: object
+      properties:
+        name: { type: string, description: Create only. }
+        description: { type: string, maxLength: 1000 }
+        aliases: { type: array, maxItems: 50, items: { type: string, pattern: '^[A-Za-z0-9_./-]{1,64}$' } }
     SegmentBody:
       type: object
       properties:
         name: { type: string, description: 'Create only. a-z 0-9 - _ . up to 64 characters.' }
         description: { type: string, maxLength: 1000 }
         countries: { type: array, items: { type: string, pattern: '^[A-Z]{2}$' } }
-        regions: { type: array, items: { type: string, pattern: '^[A-Za-z0-9_.-]{1,64}$' } }
+        country_groups: { type: array, maxItems: 50, items: { type: string, pattern: '^[A-Z0-9_-]{1,32}$' }, description: Built-in or custom country groups; counts as listing all their countries. }
+        regions: { type: array, items: { type: string, pattern: '^[A-Za-z0-9_./-]{1,64}$' } }
         plans: { type: array, items: { type: string, pattern: '^[A-Za-z0-9_.-]{1,64}$' } }
         segments:
           type: array

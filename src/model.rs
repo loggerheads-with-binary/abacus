@@ -184,7 +184,11 @@ pub struct Rule {
     /// ISO 3166-1 alpha-2, e.g. "US".
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub countries: Vec<String>,
-    /// Opaque sub-country or provider region identifier, e.g. "US-CA" or "asia-south1".
+    /// Names of country groups (built-in such as "EU" or "NA", or custom). Counts as listing all their countries.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub country_groups: Vec<String>,
+    /// Opaque sub-country or provider region identifier, e.g. "US-CA" or "asia-south1". Aliases of a
+    /// registered region (Mumbai, BOM, ...) match the same callers as the region itself.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub regions: Vec<String>,
     /// Plan names as your service sends them, e.g. "free", "pro". Exact match.
@@ -196,17 +200,22 @@ pub struct Rule {
     /// true = serve when the attributes do NOT match (e.g. everyone outside the EU).
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub negate: bool,
-    /// Serve this variant, or split matching subjects by `buckets` (needs subject_id). Exactly one.
+    /// Serve this variant, split matching subjects by `buckets` (needs subject_id), or run any `strategy`
+    /// for them (static, percentage, phased, rotation, scheduled, window). Exactly one of the three.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub variant: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub buckets: Option<Vec<Bucket>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub strategy: Option<Strategy>,
 }
 /// A named, reusable group of subjects, stored per namespace. Same lists and matching as a rule.
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Default)]
 pub struct Segment {
     #[serde(default)]
     pub countries: Vec<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub country_groups: Vec<String>,
     #[serde(default)]
     pub regions: Vec<String>,
     #[serde(default)]
@@ -264,9 +273,23 @@ pub fn check_segment_graph(all: &Segments) -> Result<(), String> {
     Ok(())
 }
 /// Format checks shared by rules and segments. `what` prefixes the error.
-fn check_attrs(what: &str, c: &[String], r: &[String], p: &[String]) -> Result<(), String> {
+fn check_attrs(
+    what: &str,
+    c: &[String],
+    g: &[String],
+    r: &[String],
+    p: &[String],
+) -> Result<(), String> {
     if c.len() + r.len() + p.len() > 500 {
         return Err(format!("{what}: at most 500 values"));
+    }
+    if g.len() > 50 {
+        return Err(format!("{what}: at most 50 country groups"));
+    }
+    if let Some(g) = g.iter().find(|g| !valid_group(g)) {
+        return Err(format!(
+            "{what}: invalid country group '{g}' (use 1-32 capital letters, digits, '-' or '_')"
+        ));
     }
     if let Some(c) = c.iter().find(|c| !valid_country(c)) {
         return Err(format!(
@@ -286,12 +309,13 @@ fn check_attrs(what: &str, c: &[String], r: &[String], p: &[String]) -> Result<(
 impl Segment {
     pub fn validate(&self) -> Result<(), String> {
         if self.countries.is_empty()
+            && self.country_groups.is_empty()
             && self.regions.is_empty()
             && self.plans.is_empty()
             && self.segments.is_empty()
         {
             return Err(
-                "a segment needs at least one country, region, plan or nested segment".into(),
+                "a segment needs at least one country, country group, region, plan or nested segment".into(),
             );
         }
         if self.segments.len() > 20 {
@@ -300,15 +324,29 @@ impl Segment {
         if let Some(n) = self.segments.iter().find(|n| !valid_name(n)) {
             return Err(format!("segment: invalid nested segment name '{n}'"));
         }
-        check_attrs("segment", &self.countries, &self.regions, &self.plans)
+        check_attrs(
+            "segment",
+            &self.countries,
+            &self.country_groups,
+            &self.regions,
+            &self.plans,
+        )
     }
 }
 pub fn valid_country(s: &str) -> bool {
     s.len() == 2 && s.bytes().all(|b| b.is_ascii_uppercase())
 }
-/// Opaque sub-country or provider region identifier, e.g. `US-CA` or `asia-south1`.
+/// Opaque sub-country or provider region identifier, e.g. `US-CA`, `asia-south1` or `Asia/Mumbai`.
 pub fn valid_region(s: &str) -> bool {
-    valid_plan(s)
+    (1..=64).contains(&s.len())
+        && s.bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'.' | b'/'))
+}
+/// Country group names, built-in or custom: capital letters, digits, `-` and `_`.
+pub fn valid_group(s: &str) -> bool {
+    (1..=32).contains(&s.len())
+        && s.bytes()
+            .all(|b| b.is_ascii_uppercase() || b.is_ascii_digit() || matches!(b, b'-' | b'_'))
 }
 pub fn valid_plan(s: &str) -> bool {
     (1..=64).contains(&s.len())
@@ -346,6 +384,74 @@ fn check_buckets(b: &[Bucket], has: &dyn Fn(&str) -> bool, what: &str) -> Result
     Ok(())
 }
 
+/// Checks one strategy against the flag's variants. `has` says whether a variant key exists.
+fn check_strategy(strategy: &Strategy, has: &dyn Fn(&str) -> bool) -> Result<(), String> {
+    let need = |v: &str, what: &str| -> Result<(), String> {
+        if has(v) {
+            Ok(())
+        } else {
+            Err(format!("{what}: unknown variant '{v}'"))
+        }
+    };
+    match strategy {
+        Strategy::Static { variant } => need(variant, "static")?,
+        Strategy::Percentage { buckets, .. } => check_buckets(buckets, &has, "percentage")?,
+        Strategy::Phased { steps, .. } => {
+            if steps.is_empty() {
+                return Err("phased: steps must not be empty".into());
+            }
+            if steps.windows(2).any(|w| w[0].at >= w[1].at) {
+                return Err("phased: step times must be strictly ascending".into());
+            }
+            for s in steps {
+                check_buckets(&s.buckets, &has, "phased")?;
+            }
+        }
+        Strategy::Rotation { variants, .. } => {
+            if variants.is_empty() {
+                return Err("rotation: variants must not be empty".into());
+            }
+            let mut seen = HashSet::new();
+            for w in variants {
+                need(&w.variant, "rotation")?;
+                if !seen.insert(&w.variant) {
+                    return Err(format!("rotation: duplicate variant '{}'", w.variant));
+                }
+                if w.weight.is_nan() || w.weight <= 0.0 {
+                    return Err("rotation: weight must be > 0".into());
+                }
+            }
+        }
+        Strategy::Window {
+            variant,
+            default,
+            from,
+            to,
+            timezone,
+            ..
+        } => {
+            need(variant, "window")?;
+            need(default, "window default")?;
+            if from == to {
+                return Err("window: from and to must differ".into());
+            }
+            timezone
+                .parse::<chrono_tz::Tz>()
+                .map_err(|_| format!("window: unknown timezone '{timezone}'"))?;
+        }
+        Strategy::Scheduled { default, changes } => {
+            need(default, "scheduled default")?;
+            if changes.windows(2).any(|w| w[0].at >= w[1].at) {
+                return Err("scheduled: change times must be strictly ascending".into());
+            }
+            for c in changes {
+                need(&c.variant, "scheduled")?;
+            }
+        }
+    }
+    Ok(())
+}
+
 impl EnvConfig {
     pub fn validate(&self, flag: &Flag) -> Result<(), String> {
         let has = |v: &str| flag.variants.iter().any(|x| x.key == v);
@@ -372,83 +478,36 @@ impl EnvConfig {
         for (i, r) in self.rules.iter().enumerate() {
             let what = format!("rule {}", i + 1);
             if r.countries.is_empty()
+                && r.country_groups.is_empty()
                 && r.regions.is_empty()
                 && r.plans.is_empty()
                 && r.segments.is_empty()
             {
                 return Err(format!(
-                    "{what}: needs at least one country, region, plan or segment"
+                    "{what}: needs at least one country, country group, region, plan or segment"
                 ));
             }
-            check_attrs(&what, &r.countries, &r.regions, &r.plans)?;
+            check_attrs(&what, &r.countries, &r.country_groups, &r.regions, &r.plans)?;
             if r.segments.len() > 20 {
                 return Err(format!("{what}: at most 20 segments"));
             }
             if let Some(n) = r.segments.iter().find(|n| !valid_name(n)) {
                 return Err(format!("{what}: invalid segment name '{n}'"));
             }
-            match (&r.variant, &r.buckets) {
-                (Some(v), None) => need(v, &what)?,
-                (None, Some(b)) => check_buckets(b, &has, &what)?,
-                _ => return Err(format!("{what}: set exactly one of variant or buckets")),
-            }
-        }
-        match &self.strategy {
-            Strategy::Static { variant } => need(variant, "static")?,
-            Strategy::Percentage { buckets, .. } => check_buckets(buckets, &has, "percentage")?,
-            Strategy::Phased { steps, .. } => {
-                if steps.is_empty() {
-                    return Err("phased: steps must not be empty".into());
+            match (&r.variant, &r.buckets, &r.strategy) {
+                (Some(v), None, None) => need(v, &what)?,
+                (None, Some(b), None) => check_buckets(b, &has, &what)?,
+                (None, None, Some(st)) => {
+                    check_strategy(st, &has).map_err(|e| format!("{what}: {e}"))?
                 }
-                if steps.windows(2).any(|w| w[0].at >= w[1].at) {
-                    return Err("phased: step times must be strictly ascending".into());
-                }
-                for s in steps {
-                    check_buckets(&s.buckets, &has, "phased")?;
-                }
-            }
-            Strategy::Rotation { variants, .. } => {
-                if variants.is_empty() {
-                    return Err("rotation: variants must not be empty".into());
-                }
-                let mut seen = HashSet::new();
-                for w in variants {
-                    need(&w.variant, "rotation")?;
-                    if !seen.insert(&w.variant) {
-                        return Err(format!("rotation: duplicate variant '{}'", w.variant));
-                    }
-                    if w.weight.is_nan() || w.weight <= 0.0 {
-                        return Err("rotation: weight must be > 0".into());
-                    }
-                }
-            }
-            Strategy::Window {
-                variant,
-                default,
-                from,
-                to,
-                timezone,
-                ..
-            } => {
-                need(variant, "window")?;
-                need(default, "window default")?;
-                if from == to {
-                    return Err("window: from and to must differ".into());
-                }
-                timezone
-                    .parse::<chrono_tz::Tz>()
-                    .map_err(|_| format!("window: unknown timezone '{timezone}'"))?;
-            }
-            Strategy::Scheduled { default, changes } => {
-                need(default, "scheduled default")?;
-                if changes.windows(2).any(|w| w[0].at >= w[1].at) {
-                    return Err("scheduled: change times must be strictly ascending".into());
-                }
-                for c in changes {
-                    need(&c.variant, "scheduled")?;
+                _ => {
+                    return Err(format!(
+                        "{what}: set exactly one of variant, buckets or strategy"
+                    ));
                 }
             }
         }
+        check_strategy(&self.strategy, &has)?;
         Ok(())
     }
 }
@@ -497,12 +556,21 @@ mod rule_tests {
             check(json!({ "plans": ["pro"], "buckets": [{ "variant": "true", "weight": 100 }] }))
                 .is_ok()
         );
+        let sched = json!({ "type": "scheduled", "default": "false", "changes": [] });
+        assert!(check(json!({ "country_groups": ["EU"], "strategy": sched })).is_ok());
+        assert!(
+            check(json!({ "plans": ["pro"], "strategy": { "type": "static", "variant": "true" } }))
+                .is_ok()
+        );
         for bad in [
-            json!({ "variant": "true" }), // matches nothing specific
-            json!({ "countries": ["us"], "variant": "true" }), // lowercase
-            json!({ "plans": ["pro plan"], "variant": "true" }), // space
-            json!({ "plans": ["pro"] }),  // serves nothing
-            json!({ "plans": ["pro"], "variant": "maybe" }), // unknown variant
+            json!({ "plans": ["pro"], "strategy": { "type": "static", "variant": "maybe" } }),
+            json!({ "plans": ["pro"], "variant": "true", "strategy": sched }),
+            json!({ "country_groups": ["eu"], "variant": "true" }), // lowercase group
+            json!({ "variant": "true" }),                           // matches nothing specific
+            json!({ "countries": ["us"], "variant": "true" }),      // lowercase
+            json!({ "plans": ["pro plan"], "variant": "true" }),    // space
+            json!({ "plans": ["pro"] }),                            // serves nothing
+            json!({ "plans": ["pro"], "variant": "maybe" }),        // unknown variant
             json!({ "plans": ["pro"], "variant": "true", "buckets": [{ "variant": "true", "weight": 100 }] }),
         ] {
             assert!(check(bad.clone()).is_err(), "{bad}");

@@ -42,6 +42,7 @@ pub fn routes() -> Router<AppState> {
         .route("/v1/access-log/unknown-flags", get(unknown_flags))
         .route("/v1/analytics", get(stats))
         .route("/v1/analytics/keys", get(key_usage))
+        .route("/v1/analytics/changes", get(change_activity))
 }
 
 // ---------- recording ----------
@@ -494,7 +495,7 @@ fn extra_filters(sc: &mut Scope, tag: Option<&str>, exclude_test: Option<bool>) 
 
 // ---------- analytics ----------
 
-#[derive(Deserialize)]
+#[derive(Deserialize, Clone)]
 struct StatsQ {
     namespace: String,
     flag: Option<String>,
@@ -523,12 +524,10 @@ async fn counts(
     Ok(out)
 }
 
-/// Evaluation analytics for a namespace (optionally one flag / environment): totals, a time series per variant,
-/// and breakdowns by variant, reason, flag, environment and caller. Only calls that were served (outcome ok).
-async fn stats(State(s): State<AppState>, h: HeaderMap, Query(q): Query<StatsQ>) -> R {
-    let p = authenticate(&s, &h).await?;
+/// The scope of a stats query. `ok_only` limits it to calls that served a variant.
+fn stats_scope(p: &Principal, q: &StatsQ, ok_only: bool) -> Result<Scope, AppError> {
     let mut sc = scope(
-        &p,
+        p,
         &Filters {
             namespace: &q.namespace,
             flag: q.flag.as_deref(),
@@ -537,13 +536,93 @@ async fn stats(State(s): State<AppState>, h: HeaderMap, Query(q): Query<StatsQ>)
             until: q.until.as_deref(),
         },
     )?;
-    sc.sql.push_str(" AND outcome = 'ok'");
+    if ok_only {
+        sc.sql.push_str(" AND outcome = 'ok'");
+    }
     extra_filters(&mut sc, None, q.exclude_test);
-    let bucket = match q.bucket.as_deref().unwrap_or("day") {
-        "hour" => "substr(ts, 1, 13) || ':00:00Z'",
-        "day" => "substr(ts, 1, 10)",
-        _ => return Err(bad("bucket must be hour or day")),
-    };
+    Ok(sc)
+}
+/// `expr` x variant counts for the `limit` most frequent values of `expr`, so a chart can show how each
+/// country, plan, region or flag was split between variants. NULL values are left out.
+async fn split_by_variant(
+    c: &Connection,
+    sc: &Scope,
+    expr: &str,
+    limit: i64,
+) -> Result<Vec<Json_>, AppError> {
+    let mut args = sc.args.clone();
+    args.extend(sc.args.iter().cloned());
+    args.push(Value::Integer(limit));
+    let mut rows = c
+        .query(
+            &format!(
+                "SELECT {expr}, variant, COUNT(*) FROM access_log
+                 WHERE {w} AND {expr} IN (SELECT {expr} FROM access_log WHERE {w} AND {expr} IS NOT NULL GROUP BY 1 ORDER BY COUNT(*) DESC LIMIT ?)
+                 GROUP BY 1, 2",
+                w = sc.sql
+            ),
+            args,
+        )
+        .await?;
+    let mut out = vec![];
+    while let Some(r) = rows.next().await? {
+        out.push(
+            json!({ "key": db::s(&r, 0)?, "variant": db::s(&r, 1)?, "count": r.get::<i64>(2)? }),
+        );
+    }
+    Ok(out)
+}
+fn bucket_sql(b: Option<&str>) -> Result<&'static str, AppError> {
+    match b.unwrap_or("day") {
+        "hour" => Ok("substr(ts, 1, 13) || ':00:00Z'"),
+        "day" => Ok("substr(ts, 1, 10)"),
+        _ => Err(bad("bucket must be hour or day")),
+    }
+}
+/// Calls per weekday (0 = Sunday) and hour of day, both in UTC like the stored times.
+async fn heatmap(c: &Connection, sc: &Scope) -> Result<Vec<Json_>, AppError> {
+    let mut rows = c.query(&format!("SELECT CAST(strftime('%w', substr(ts, 1, 10)) AS INTEGER), CAST(substr(ts, 12, 2) AS INTEGER), COUNT(*) FROM access_log WHERE {} GROUP BY 1, 2", sc.sql), sc.args.clone()).await?;
+    let mut out = vec![];
+    while let Some(r) = rows.next().await? {
+        out.push(
+            json!({ "day": r.get::<i64>(0)?, "hour": r.get::<i64>(1)?, "count": r.get::<i64>(2)? }),
+        );
+    }
+    Ok(out)
+}
+/// The window of the same length that ends where this one starts, for "vs the period before" comparisons.
+fn previous_window(q: &StatsQ) -> Option<(String, String)> {
+    let since = DateTime::parse_from_rfc3339(q.since.as_deref()?).ok()?;
+    let until = q
+        .until
+        .as_deref()
+        .and_then(|u| DateTime::parse_from_rfc3339(u).ok())
+        .unwrap_or_else(|| Utc::now().fixed_offset());
+    let len = until - since;
+    (len > chrono::Duration::zero()).then(|| ((since - len).to_rfc3339(), since.to_rfc3339()))
+}
+/// (calls, calls that failed, distinct subjects) in a scope that covers every outcome.
+async fn totals(c: &Connection, sc: &Scope) -> Result<(i64, i64, i64), AppError> {
+    let mut r = c
+        .query(
+            &format!("SELECT COUNT(*), COALESCE(SUM(outcome != 'ok'), 0), COUNT(DISTINCT subject_id) FROM access_log WHERE {}", sc.sql),
+            sc.args.clone(),
+        )
+        .await?;
+    let r = r
+        .next()
+        .await?
+        .ok_or_else(|| AppError::Internal("no totals".into()))?;
+    Ok((r.get::<i64>(0)?, r.get::<i64>(1)?, r.get::<i64>(2)?))
+}
+/// Evaluation analytics for a namespace (optionally one flag / environment): totals and how they compare with the
+/// period before, a time series per variant, failures over time, a weekday x hour heat map, and breakdowns by
+/// variant, reason, flag, environment, caller and place, several of them split by the variant served.
+async fn stats(State(s): State<AppState>, h: HeaderMap, Query(q): Query<StatsQ>) -> R {
+    let p = authenticate(&s, &h).await?;
+    let sc = stats_scope(&p, &q, true)?;
+    let all = stats_scope(&p, &q, false)?;
+    let bucket = bucket_sql(q.bucket.as_deref())?;
     let c = db::connect(&s.db).await?;
     let total = counts(&c, &sc, "'all'", 1)
         .await?
@@ -557,21 +636,161 @@ async fn stats(State(s): State<AppState>, h: HeaderMap, Query(q): Query<StatsQ>)
         );
     }
     drop(rows);
+    let mut rows = c.query(&format!("SELECT {bucket} AS t, COUNT(*) FROM access_log WHERE {} AND outcome != 'ok' GROUP BY t ORDER BY t", all.sql), all.args.clone()).await?;
+    let mut failed_series = vec![];
+    while let Some(r) = rows.next().await? {
+        failed_series.push(json!({ "t": db::s(&r, 0)?, "count": r.get::<i64>(1)? }));
+    }
+    drop(rows);
+    let heatmap = heatmap(&c, &sc).await?;
+    let mut r = c
+        .query(
+            &format!("SELECT COUNT(DISTINCT subject_id), COUNT(DISTINCT flag), COUNT(DISTINCT key_name), COUNT(DISTINCT ip), COUNT(DISTINCT client_name), COUNT(DISTINCT country), MIN(ts), MAX(ts) FROM access_log WHERE {}", sc.sql),
+            sc.args.clone(),
+        )
+        .await?;
+    let k = r
+        .next()
+        .await?
+        .ok_or_else(|| AppError::Internal("no totals".into()))?;
+    let (all_calls, failed, _) = totals(&c, &all).await?;
+    let kpis = json!({
+        "served": total, "calls": all_calls, "failed": failed,
+        "subjects": k.get::<i64>(0)?, "flags": k.get::<i64>(1)?, "keys": k.get::<i64>(2)?,
+        "ips": k.get::<i64>(3)?, "clients": k.get::<i64>(4)?, "countries": k.get::<i64>(5)?,
+        "first_seen": db::opt(&k, 6), "last_seen": db::opt(&k, 7),
+    });
+    drop(r);
+    let previous = match previous_window(&q) {
+        Some((since, until)) => {
+            let prev = StatsQ {
+                since: Some(since),
+                until: Some(until),
+                ..q.clone()
+            };
+            let (calls, failed, subjects) = totals(&c, &stats_scope(&p, &prev, false)?).await?;
+            json!({ "calls": calls, "failed": failed, "subjects": subjects })
+        }
+        None => Json_::Null,
+    };
+    // continents from the full country list, not the top 50
+    let mut by_continent: std::collections::BTreeMap<&str, i64> = Default::default();
+    for r in counts(&c, &sc, "country", 300).await? {
+        let n = r["count"].as_i64().unwrap_or(0);
+        let k = r["key"]
+            .as_str()
+            .and_then(crate::geo::continent_of)
+            .unwrap_or("unknown");
+        *by_continent.entry(k).or_default() += n;
+    }
+    let mut by_continent: Vec<_> = by_continent.into_iter().collect();
+    by_continent.sort_by_key(|(_, n)| std::cmp::Reverse(*n));
     Ok(Json(json!({
         "total": total,
+        "kpis": kpis,
+        "previous": previous,
         "series": series,
+        "failed_series": failed_series,
+        "heatmap": heatmap,
+        "by_outcome": counts(&c, &all, "outcome", 10).await?,
         "by_variant": counts(&c, &sc, "variant", 50).await?,
         "by_reason": counts(&c, &sc, "reason", 50).await?,
         "by_flag": counts(&c, &sc, "flag", 20).await?,
         "by_env": counts(&c, &sc, "env", 50).await?,
         "by_key": counts(&c, &sc, "key_name", 20).await?,
         "by_country": counts(&c, &sc, "country", 50).await?,
+        "by_continent": by_continent.into_iter().map(|(k, n)| json!({ "key": k, "count": n })).collect::<Vec<_>>(),
         "by_region": counts(&c, &sc, "region", 50).await?,
         "by_plan": counts(&c, &sc, "plan", 50).await?,
+        "by_ip": counts(&c, &sc, "ip", 20).await?,
+        "by_attempt": counts(&c, &sc, "CASE WHEN attempt IS NULL THEN NULL ELSE 'attempt ' || attempt END", 10).await?,
+        "by_version": counts(&c, &sc, "flag || ' v' || version", 20).await?,
         "by_client": counts(&c, &sc, "COALESCE(key_name, actor) || ' / ' || COALESCE(client_name, '(no client name)')", 20).await?,
+        "flag_variants": split_by_variant(&c, &sc, "flag", 20).await?,
+        "country_variants": split_by_variant(&c, &sc, "country", 10).await?,
+        "region_variants": split_by_variant(&c, &sc, "region", 10).await?,
+        "plan_variants": split_by_variant(&c, &sc, "plan", 10).await?,
+        "env_variants": split_by_variant(&c, &sc, "env", 10).await?,
     })))
 }
-
+// ---------- change activity ----------
+#[derive(Deserialize)]
+struct ChangesQ {
+    namespace: String,
+    flag: Option<String>,
+    env: Option<String>,
+    since: Option<String>,
+    until: Option<String>,
+    /// hour or day (default day).
+    bucket: Option<String>,
+}
+/// Who changed what in a namespace, from the audit log: changes over time and by action, person and flag.
+/// The access log only knows evaluations; this is the other half of "usage".
+async fn change_activity(State(s): State<AppState>, h: HeaderMap, Query(q): Query<ChangesQ>) -> R {
+    let p = authenticate(&s, &h).await?;
+    if !p.can_read(&q.namespace, None) {
+        return Err(AppError::Forbidden);
+    }
+    check_time(q.since.as_deref(), "since")?;
+    check_time(q.until.as_deref(), "until")?;
+    let bucket = bucket_sql(q.bucket.as_deref())?;
+    let opt = |o: &Option<String>| o.clone().map_or(Value::Null, Value::Text);
+    // audit_log.ts has an offset and a varying fraction, so compare instants, not strings
+    let w = "namespace = ?1 AND (?2 IS NULL OR flag = ?2) AND (?3 IS NULL OR env = ?3 OR env IS NULL)
+             AND (?4 IS NULL OR julianday(ts) >= julianday(?4)) AND (?5 IS NULL OR julianday(ts) < julianday(?5))";
+    let args = || {
+        vec![
+            Value::Text(q.namespace.clone()),
+            opt(&q.flag),
+            opt(&q.env),
+            opt(&q.since),
+            opt(&q.until),
+        ]
+    };
+    let c = db::connect(&s.db).await?;
+    let group = |expr: &str, limit: i64| {
+        format!(
+            "SELECT {expr} AS k, COUNT(*) FROM audit_log WHERE {w} GROUP BY k ORDER BY COUNT(*) DESC LIMIT {limit}"
+        )
+    };
+    let mut out = serde_json::Map::new();
+    for (name, expr, limit) in [
+        ("by_action", "action", 30),
+        ("by_actor", "actor", 20),
+        ("by_flag", "flag", 20),
+        ("by_env", "env", 20),
+    ] {
+        let mut rows = c.query(&group(expr, limit), args()).await?;
+        let mut v = vec![];
+        while let Some(r) = rows.next().await? {
+            v.push(json!({ "key": db::opt(&r, 0), "count": r.get::<i64>(1)? }));
+        }
+        out.insert(name.into(), json!(v));
+    }
+    let mut rows = c
+        .query(
+            &format!(
+                "SELECT {bucket} AS t, COUNT(*) FROM audit_log WHERE {w} GROUP BY t ORDER BY t"
+            ),
+            args(),
+        )
+        .await?;
+    let mut series = vec![];
+    while let Some(r) = rows.next().await? {
+        series.push(json!({ "t": db::s(&r, 0)?, "count": r.get::<i64>(1)? }));
+    }
+    out.insert("series".into(), json!(series));
+    out.insert(
+        "total".into(),
+        json!(
+            series
+                .iter()
+                .map(|x| x["count"].as_i64().unwrap_or(0))
+                .sum::<i64>()
+        ),
+    );
+    Ok(Json(Json_::Object(out)))
+}
 // ---------- API key usage ----------
 /// Per API key: calls, failures (unknown flag / wrong kind), distinct addresses and client names. Minted access keys
 /// count under their generator. Only evaluations are logged, so a key used for anything else shows no calls here.
@@ -971,6 +1190,42 @@ mod tests {
         assert_eq!((&b["country"], &b["region"]), (&Json_::Null, &Json_::Null));
         drop(r);
         let _ = std::fs::remove_file(&path);
+    }
+    #[tokio::test]
+    async fn analytics_queries_split_and_count() {
+        let (c, sc) = setup(100).await; // 25 of 100 are variant b; 2026-01-01 is a Thursday, hour 0
+        let split = split_by_variant(&c, &sc, "flag", 5).await.unwrap();
+        let n = |v: &str| {
+            split
+                .iter()
+                .find(|r| r["variant"] == v)
+                .map(|r| r["count"].clone())
+        };
+        assert_eq!((n("a"), n("b")), (Some(json!(75)), Some(json!(25))));
+        assert_eq!(
+            heatmap(&c, &sc).await.unwrap(),
+            [json!({ "day": 4, "hour": 0, "count": 100 })]
+        );
+        assert_eq!(totals(&c, &sc).await.unwrap(), (100, 0, 0));
+        assert_eq!(
+            bucket_sql(Some("hour")).unwrap(),
+            "substr(ts, 1, 13) || ':00:00Z'"
+        );
+        assert!(bucket_sql(Some("week")).is_err());
+        let q = StatsQ {
+            namespace: "default".into(),
+            flag: None,
+            env: None,
+            since: Some("2026-01-02T00:00:00Z".into()),
+            until: Some("2026-01-03T00:00:00Z".into()),
+            bucket: None,
+            exclude_test: None,
+        };
+        let (a, b) = previous_window(&q).unwrap();
+        assert_eq!(
+            (a.as_str(), b.as_str()),
+            ("2026-01-01T00:00:00+00:00", "2026-01-02T00:00:00+00:00")
+        );
     }
     async fn run(sql: &str) -> Result<(Vec<String>, Vec<Vec<Json_>>, bool), AppError> {
         let (c, sc) = setup(100).await;
