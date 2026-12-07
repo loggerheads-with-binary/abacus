@@ -239,6 +239,26 @@ export interface ApiKey {
   allowed_ips: string[];
 }
 
+export interface AccessKey {
+  id: string;
+  generator_id: string;
+  generator_name: string;
+  role: "read" | "write" | "admin";
+  namespaces: string[];
+  environments: string[];
+  revoked: boolean;
+  generator_revoked: boolean;
+  created_at: string;
+  created_by: string | null;
+  expires_at: string;
+  expired: boolean;
+  allowed_ips: string[];
+  /** From the access log; calls made before migration 0018 are not counted. */
+  calls: number;
+  last_used: string | null;
+  ips: string | null;
+}
+
 export type KeyKind = "user" | "service" | "client" | "generator" | "access";
 
 export interface KeyUsageRow {

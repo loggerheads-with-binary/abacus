@@ -57,7 +57,7 @@ jobs:
           cache: npm
           cache-dependency-path: clients/typescript/package-lock.json
       - run: npm ci
-      - run: npm version "${GITHUB_REF_NAME#client-typescript-v}" --no-git-tag-version
+      - run: npm version "${GITHUB_REF_NAME#client-typescript-v}" --no-git-tag-version --allow-same-version
       - run: npm test
       - name: Publish
         run: |

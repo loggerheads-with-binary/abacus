@@ -44,7 +44,7 @@ function CreateKeyModal({ opened, onClose }: { opened: boolean; onClose: () => v
         expires_at: days_ ? new Date(Date.now() + days_ * 86400e3).toISOString() : undefined,
         default_namespace: defNs ?? undefined,
         default_environment: defEnv ?? undefined,
-        tags: kind === "client" ? tags : undefined,
+        tags: kind === "user" ? undefined : tags,
         allowed_ips: ips,
       }),
     onSuccess: (r) => {
@@ -124,11 +124,19 @@ function CreateKeyModal({ opened, onClose }: { opened: boolean; onClose: () => v
             />
           )}
           <Group grow>
-            <Select label="Default namespace" placeholder={kind === "client" ? "Select a namespace" : "Optional"} clearable={kind !== "client"} data={ns.data ?? []} value={defNs} onChange={setDefNs} />
-            <Select label="Default environment" placeholder={kind === "client" ? "Select an environment" : "Optional"} clearable={kind !== "client"} data={envs.data ?? []} value={defEnv} onChange={setDefEnv} />
+            <Select label="Default namespace" placeholder="Select a namespace" required allowDeselect={false} data={ns.data ?? []} value={defNs} onChange={setDefNs} />
+            <Select label="Default environment" placeholder="Select an environment" required allowDeselect={false} data={envs.data ?? []} value={defEnv} onChange={setDefEnv} />
           </Group>
           <Text size="xs" c="dimmed" mt={-8}>Used when an evaluate call names no namespace or environment.</Text>
-          {kind === "client" && <TagsInput label="Flag tags" description="Only flags with one of these tags can be read, one at a time. No listing." placeholder="e.g. frontend" value={tags} onChange={setTags} />}
+          {kind !== "user" && (
+            <TagsInput
+              label="Flag tags"
+              description={kind === "client" ? "Only flags with one of these tags can be read, one at a time. No listing." : "Optional. Evaluate only flags with one of these tags. Empty = any flag."}
+              placeholder="e.g. backend"
+              value={tags}
+              onChange={setTags}
+            />
+          )}
           <NumberInput
             label="Expires in (days)"
             placeholder="180"
@@ -152,7 +160,7 @@ function CreateKeyModal({ opened, onClose }: { opened: boolean; onClose: () => v
             <Button variant="subtle" onClick={close}>
               Cancel
             </Button>
-            <Button loading={m.isPending} disabled={!name.trim() || (scoped && namespaces.length === 0) || (needsExpiry && !days_) || (kind === "client" && (!defNs || !defEnv || tags.length === 0))} onClick={() => m.mutate()}>
+            <Button loading={m.isPending} disabled={!name.trim() || (scoped && namespaces.length === 0) || (needsExpiry && !days_) || !defNs || !defEnv || (kind === "client" && tags.length === 0)} onClick={() => m.mutate()}>
               Create key
             </Button>
           </Group>
@@ -166,21 +174,25 @@ function EditKeyModal({ k, onClose }: { k: ApiKey | null; onClose: () => void })
   const qc = useQueryClient();
   const [days, setDays] = useState<number | string>("");
   const [ips, setIps] = useState<string[]>([]);
+  const [keyTags, setKeyTags] = useState<string[]>([]);
   const [seen, setSeen] = useState<string | null>(null);
   // reset the form whenever a different key is opened
   if (k && seen !== k.id) {
     setSeen(k.id);
     setDays("");
     setIps(k.allowed_ips);
+    setKeyTags(k.tags);
   }
   const maxDays = k?.kind === "user" ? 89 : undefined;
   const ipsChanged = !!k && JSON.stringify(ips) !== JSON.stringify(k.allowed_ips);
+  const tagsChanged = !!k && JSON.stringify(keyTags) !== JSON.stringify(k.tags);
   const days_ = typeof days === "number" ? days : null;
   const m = useMutation({
     mutationFn: () =>
       patch(`/v1/keys/${k!.id}`, {
         expires_at: days_ ? new Date(Date.now() + days_ * 86400e3).toISOString() : undefined,
         allowed_ips: ipsChanged ? ips : undefined,
+        tags: tagsChanged ? keyTags : undefined,
       }),
     onSuccess: () => {
       notifyOk("Key updated");
@@ -212,11 +224,14 @@ function EditKeyModal({ k, onClose }: { k: ApiKey | null; onClose: () => void })
             onChange={setDays}
           />
           <TagsInput label="Allowed IPs" description="Empty = any address." placeholder="203.0.113.7 or 10.0.0.0/8" value={ips} onChange={setIps} />
+          {k.kind !== "user" && (
+            <TagsInput label="Flag tags" description={k.kind === "client" ? "At least one." : "Empty = no tag limit. With tags, the key can only evaluate matching flags."} placeholder="e.g. backend" value={keyTags} onChange={setKeyTags} />
+          )}
           <Group justify="flex-end">
             <Button variant="subtle" onClick={close}>
               Cancel
             </Button>
-            <Button loading={m.isPending} disabled={!days_ && !ipsChanged} onClick={() => m.mutate()}>
+            <Button loading={m.isPending} disabled={(!days_ && !ipsChanged && !tagsChanged) || (k.kind === "client" && keyTags.length === 0)} onClick={() => m.mutate()}>
               Submit
             </Button>
           </Group>
@@ -337,7 +352,7 @@ export default function Keys() {
               <Table.Td fw={600}>{k.name}</Table.Td>
               <Table.Td>
                 <Badge variant="outline" color="gray">{k.kind}</Badge>
-                {k.kind === "client" && <Text size="xs" c="dimmed">tags: {k.tags.join(", ")}</Text>}
+                {k.tags.length > 0 && <Text size="xs" c="dimmed">tags: {k.tags.join(", ")}</Text>}
                 {k.allowed_ips.length > 0 && <Text size="xs" c="dimmed" title={k.allowed_ips.join(", ")}>{k.allowed_ips.length} allowed IP{k.allowed_ips.length > 1 ? "s" : ""}</Text>}
               </Table.Td>
               <Table.Td>

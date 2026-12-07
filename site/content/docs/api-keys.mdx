@@ -47,23 +47,32 @@ Set `kind` when creating a key (default `service`).
 | Kind | Use | Rules |
 |---|---|---|
 | `user` | A proxy for you, e.g. for scripts. | Same access as your account, read live (later changes to your access apply). `expires_at` is required, at most 3 months out. Prefix `abu_`. |
-| `service` | A backend service. | Name, scope, optional expiry. The dashboard suggests 6 months or less. Prefix `abk_`. |
-| `client` | Browsers and mobile apps. | Needs `default_namespace` and `default_environment`. Read-only, `POST /v1/evaluate` for one flag at a time, only for flags tagged with one of the key's `tags` (default `["frontend"]`). Every other endpoint, including listing, returns `403`. A flag outside the tags answers `404`. Prefix `abc_`. Add the app's origin to `ABACUS_CORS_ORIGINS`. |
-| `generator` | A refresh token for services that want short-lived credentials. | Scoped like a service key but usable only on `POST /v1/access-tokens`, which returns an `aba_…` access key (`ttl_seconds` 60 to 3600, default 1 hour) with the same scope, defaults and IP rules. Access keys expire on their own and stop working when the generator is revoked, expired or deleted. Prefix `abg_`. |
+| `service` | A backend service. | Name, scope, optional expiry, optional `tags`. The dashboard suggests 6 months or less. Prefix `abk_`. |
+| `client` | Browsers and mobile apps. | Read-only, `POST /v1/evaluate` for one flag at a time, only for flags tagged with one of the key's `tags` (default `["frontend"]`). Every other endpoint, including listing, returns `403`. A flag outside the tags answers `404`. Prefix `abc_`. Add the app's origin to `ABACUS_CORS_ORIGINS`. |
+| `generator` | A refresh token for services that want short-lived credentials. | Scoped like a service key but usable only on `POST /v1/access-tokens`, which returns an `aba_…` access key (`ttl_seconds` 60 to 3600, default 1 hour) with the same scope, defaults, tags and IP rules. Access keys expire on their own and stop working when the generator is revoked, expired or deleted. Prefix `abg_`. |
 
-Every kind accepts `expires_at`, `default_namespace` / `default_environment` and `allowed_ips`. `/v1/evaluate` uses the defaults when a call names no namespace or environment, so `{"flag":"checkout"}` is enough. When a service or user key's scope holds exactly one namespace or environment, that one is the default.
+`service` and `generator` keys may set `tags`: the key behaves like a client key: it can call only `/v1/evaluate` (every other endpoint returns `403`), and flags with none of the tags answer `404`. Empty (default) means a normal key with no tag limit. `user` keys cannot have tags.
+
+Every kind requires `default_namespace` and `default_environment`, and accepts `expires_at` and `allowed_ips`. `/v1/evaluate` uses the defaults when a call names no namespace or environment, so `{"flag":"checkout"}` is enough.
 
 ## IP restrictions
 `allowed_ips` is a list of addresses or CIDRs (`203.0.113.7`, `10.0.0.0/8`, `2001:db8::/32`), up to 50. A call from anywhere else gets `403`. Empty means any address. The address is the one abacus logs; behind a proxy set `ABACUS_TRUSTED_PROXY_HOPS` or every call looks like the proxy.
 
 ## Listing, expiring, revoking, deleting
-- `GET /v1/keys` lists the keys you created (admins see all): kind, scope, defaults, `tags`, `allowed_ips`, `expires_at`, `expired`, `revoked`, never the token. Minted access keys are not listed.
-- `PATCH /v1/keys/{id}` with `expires_at` and / or `allowed_ips` changes them. A user key never gets more than 3 months from now.
+- `GET /v1/keys` lists the keys you created (admins see all): kind, scope, defaults, `tags`, `allowed_ips`, `expires_at`, `expired`, `revoked`, never the token. Minted access keys are not listed here; see below.
+- `PATCH /v1/keys/{id}` with `expires_at`, `allowed_ips` and / or `tags` changes them (a generator's minted access keys follow its tags). A user key never gets more than 3 months from now.
 - `POST /v1/keys/{id}/revoke` revokes a key at once; the row stays for the history.
 - `DELETE /v1/keys/{id}` removes the key and any access keys it minted. (Earlier versions revoked on `DELETE`; use `/revoke` for that.)
 - Revoke, delete and update may be done by the creator or any admin. **Deleting a user revokes every key they created.**
 
 Creating, updating, revoking and deleting are recorded as `key.create`, `key.update`, `key.revoke` and `key.delete`. Minting access keys is not audited.
+
+## Access keys
+Minted `aba_…` keys have their own list, the **Access keys** page in the dashboard.
+- `GET /v1/access-keys` lists them (admins see all, others those of their generators). Filters: `generator`, `status` (`active`, `expired`, `revoked`, `all`), `q`, `page`, `per_page`. Tokens are never returned. A revoked or expired generator makes its access keys show as revoked or expired.
+- `POST /v1/access-keys/{id}/revoke` ends one access key at once. The generator and its other access keys keep working. Recorded as `key.revoke`.
+- Each row shows `calls`, `last_used` and the source `ips`, read from the access log. Calls logged before migration `0018` are not counted.
+- Expired access keys stay in the list until the access log is truncated (System page, or `POST /v1/system/access-log/truncate`), which also deletes the access keys that expired before its cutoff. Active and revoked-but-unexpired keys are kept.
 
 ## Usage
 Analytics has an **API keys** tab: calls, failures, distinct IPs and client names per key, and keys with no calls in the period. It reads the access log, so only evaluations count, and calls refused by authentication (expired key, wrong IP) are not recorded.

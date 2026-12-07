@@ -1,6 +1,6 @@
 // Writes .generated/openapi.yaml from the repo's openapi.yaml:
-//  - adds this deployment's API URL as its server (the "try it" panel calls it from the visitor's browser, so it is
-//    baked in at build time:  NEXT_PUBLIC_API_URL=https://api.example.com npm run build)
+//  - makes the server a `{server}` variable with no default: the visitor types their abacus URL, which the
+//    playground and code samples then use (kept in localStorage; see components/api-connection.tsx)
 //  - orders `paths` by the document's `tags` list, so the reference sidebar reads Evaluation, Flags, ... not file order
 import { mkdirSync, readFileSync, writeFileSync, existsSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
@@ -12,8 +12,9 @@ const src = candidates.find((p) => existsSync(p));
 if (!src) throw new Error(`openapi.yaml not found (looked in: ${candidates.join(', ')}). Set OPENAPI_PATH.`);
 
 const doc = parse(readFileSync(src, 'utf8'));
-const api = (process.env.NEXT_PUBLIC_API_URL || 'http://localhost:8080').replace(/\/$/, '');
-doc.servers = [{ url: api }];
+doc.servers = [
+  { url: '{server}', variables: { server: { default: '', description: 'Your abacus server URL, e.g. https://api.example.com' } } },
+];
 
 const order = (doc.tags ?? []).map((t) => t.name);
 const rank = (item) => {
@@ -26,4 +27,4 @@ doc.paths = Object.fromEntries(Object.entries(doc.paths).sort(([, a], [, b]) => 
 const out = resolve(here, '../.generated/openapi.yaml');
 mkdirSync(dirname(out), { recursive: true });
 writeFileSync(out, stringify(doc, { lineWidth: 0 }));
-console.log(`openapi: ${src} -> ${out} (server ${api}, ${Object.keys(doc.paths).length} paths)`);
+console.log(`openapi: ${src} -> ${out} (${Object.keys(doc.paths).length} paths)`);

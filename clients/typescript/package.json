@@ -1,6 +1,6 @@
 {
   "name": "abacus-flags-client",
-  "version": "0.1.0",
+  "version": "0.1.5",
   "description": "Client-side SDK for abacus feature flags: evaluate flags from browsers, Next.js and edge runtimes with a client key (abc_).",
   "license": "MIT",
   "repository": {

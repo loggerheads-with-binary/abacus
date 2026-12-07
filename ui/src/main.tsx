@@ -36,7 +36,7 @@ void loadConfig().then(() => {
         <Mantine>
         <Notifications position="top-right" />
         <QueryClientProvider client={qc}>
-          <BrowserRouter>
+          <BrowserRouter basename={new URL(document.baseURI).pathname.replace(/\/$/, "") || undefined}>
             <AuthProvider>
               <NsProvider>
                 <App />

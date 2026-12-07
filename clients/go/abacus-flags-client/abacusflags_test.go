@@ -162,3 +162,16 @@ func TestLoggingLevelsAndNoSecrets(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+func TestClientDefaultsPerCallWins(t *testing.T) {
+	var calls []call
+	s := fake(&calls)
+	defer s.Close()
+	c, _ := New(Options{BaseURL: s.URL, APIKey: "abc_ok", Environment: "prod", Country: "US", Plan: "free"})
+	if _, err := c.Evaluate(context.Background(), "banner", EvaluateOptions{Plan: "pro", Namespace: "ns"}); err != nil {
+		t.Fatal(err)
+	}
+	want := map[string]any{"flag": "banner", "namespace": "ns", "environment": "prod", "country": "US", "plan": "pro"}
+	if !reflect.DeepEqual(calls[0].body, want) {
+		t.Fatalf("got %+v want %+v", calls[0].body, want)
+	}
+}

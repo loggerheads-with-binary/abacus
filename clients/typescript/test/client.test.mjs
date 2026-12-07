@@ -84,3 +84,7 @@ test("logging: levels, fields, no secrets, broken logger is harmless", async () 
   const bad = { debug() { throw new Error("boom"); }, warn() { throw new Error("boom"); } };
   assert.equal((await mk({ logger: bad }).evaluate("banner")).value, "green");
 });
+test("client defaults for country/region/plan; per-call wins", async () => {
+  await mk({ country: "US", plan: "free" }).evaluate("banner", { plan: "pro", namespace: "ns" });
+  assert.deepEqual(seen.at(-1).body, { flag: "banner", namespace: "ns", environment: "prod", country: "US", plan: "pro" });
+});

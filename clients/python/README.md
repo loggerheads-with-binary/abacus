@@ -43,7 +43,7 @@ Both clients keep a connection pool. Use them as context managers (`with` / `asy
 | `plan` | The subject's plan name. |
 | `event_id` | Correlation id, echoed back and logged by the server. |
 | `kind` | `"boolean"` or `"multivariate"`. A mismatch is a 400. |
-| `namespace`, `environment` | Override the client's defaults for one call. |
+| `namespace` | Overrides the client's namespace for one call. `environment` is client-level only. |
 
 The result is an `Evaluation` with `flag`, `namespace`, `environment`, `variant`, `value`, `reason`, `version`, `rule` and `event_id`.
 
@@ -109,7 +109,7 @@ Any key that may evaluate works: `abk_` (service), `abc_` (client), `abu_` (user
 
 With a generator key (`abg_`) the client calls `POST /v1/access-tokens` for you, caches the short-lived `aba_` key and renews it 30 seconds before it expires. `mint_access_token(ttl_seconds)` returns one directly. Generator keys are the only keys this SDK can exchange. It cannot mint any other kind.
 
-`namespace` and `environment` are optional. When both are unset, the key's defaults apply.
+`namespace` and `environment` are optional. When both are unset, the key's defaults apply. `country`, `region` and `plan` can also be set on the client as defaults; a per-call value wins.
 
 ## License
 

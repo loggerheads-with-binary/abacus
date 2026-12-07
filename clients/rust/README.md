@@ -48,7 +48,7 @@ Do not call the blocking client from a thread that runs an async executor.
 | `set_plan` | The subject's plan name. |
 | `set_event_id` | Correlation id, echoed back and logged by the server. |
 | `set_kind` | `Kind::Boolean` or `Kind::Multivariate`. A mismatch is a 400. |
-| `set_namespace`, `set_environment` | Override the client's defaults for one call. |
+| `set_namespace` | Overrides the client's namespace for one call. The environment is client-level only. |
 
 The result is an `Evaluation` with `flag`, `namespace`, `environment`, `variant`, `value` (a `serde_json::Value`), `reason`, `version`, `rule` and `event_id`.
 
@@ -99,7 +99,7 @@ Both return `Ok(())` or an `Error`. A key that cannot be used (unknown, revoked,
 
 Any key that may evaluate works: `abk_`, `abc_`, `abu_`, `aba_`. With a generator key (`abg_`) the client calls `POST /v1/access-tokens`, caches the short-lived `aba_` key and renews it 30 seconds before it expires. `mint_access_token` returns one directly. Generator keys are the only keys this SDK can exchange. It cannot mint any other kind.
 
-`namespace` and `environment` are optional. When both are unset, the key's defaults apply.
+`namespace` and `environment` are optional. When both are unset, the key's defaults apply. `country`, `region` and `plan` can also be set on the client as defaults; a per-call value wins.
 
 ## License
 

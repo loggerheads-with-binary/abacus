@@ -86,8 +86,9 @@ pub struct EvaluateOptions {
     /// Overrides the client's namespace for this call.
     #[serde(skip_serializing_if = "Option::is_none")]
     namespace: Option<String>,
-    /// Overrides the client's environment for this call.
+    /// Set by the client, never per call.
     #[serde(skip_serializing_if = "Option::is_none")]
+    #[setters(skip)]
     environment: Option<String>,
 }
 
@@ -123,6 +124,7 @@ pub struct ClientBuilder {
     namespace: Option<String>,
     environment: Option<String>,
     client_name: Option<String>,
+    defaults: EvaluateOptions,
     timeout: Duration,
 }
 
@@ -133,6 +135,21 @@ impl ClientBuilder {
     }
     pub fn environment(mut self, v: impl Into<String>) -> Self {
         self.environment = Some(v.into());
+        self
+    }
+    /// Default country for every evaluation; a per-call value wins.
+    pub fn country(mut self, v: impl Into<String>) -> Self {
+        self.defaults.country = Some(v.into());
+        self
+    }
+    /// Default region for every evaluation; a per-call value wins.
+    pub fn region(mut self, v: impl Into<String>) -> Self {
+        self.defaults.region = Some(v.into());
+        self
+    }
+    /// Default plan for every evaluation; a per-call value wins.
+    pub fn plan(mut self, v: impl Into<String>) -> Self {
+        self.defaults.plan = Some(v.into());
         self
     }
     /// Sent as `X-Client-Name`, shown in the access log.
@@ -170,6 +187,7 @@ impl ClientBuilder {
             namespace: self.namespace,
             environment: self.environment,
             client_name: self.client_name,
+            defaults: self.defaults,
         })
     }
 }
@@ -181,6 +199,7 @@ fn builder(base_url: impl Into<String>, api_key: impl Into<String>) -> ClientBui
         namespace: None,
         environment: None,
         client_name: None,
+        defaults: EvaluateOptions::default(),
         timeout: Duration::from_secs(10),
     }
 }
@@ -192,6 +211,7 @@ pub(crate) struct Core {
     namespace: Option<String>,
     environment: Option<String>,
     client_name: Option<String>,
+    defaults: EvaluateOptions,
 }
 
 impl Core {
@@ -210,7 +230,10 @@ impl Core {
     pub(crate) fn eval_body(&self, flag: &str, o: &EvaluateOptions) -> Value {
         let mut o = o.clone();
         o.namespace = o.namespace.or_else(|| self.namespace.clone());
-        o.environment = o.environment.or_else(|| self.environment.clone());
+        o.environment = self.environment.clone();
+        o.country = o.country.or_else(|| self.defaults.country.clone());
+        o.region = o.region.or_else(|| self.defaults.region.clone());
+        o.plan = o.plan.or_else(|| self.defaults.plan.clone());
         let mut body = serde_json::to_value(&o).expect("options serialize");
         body.as_object_mut()
             .expect("options are an object")

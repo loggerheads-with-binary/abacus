@@ -18,7 +18,7 @@ use axum::{
     Json, Router,
     extract::{Path, Query, State},
     http::HeaderMap,
-    routing::{delete, post},
+    routing::{delete, get, post},
 };
 use chrono::{DateTime, Duration, Months, Utc};
 use libsql::{Value, params};
@@ -30,6 +30,8 @@ pub fn routes() -> Router<AppState> {
         .route("/v1/keys/:id", delete(delete_key).patch(update_key))
         .route("/v1/keys/:id/revoke", post(revoke_key))
         .route("/v1/access-tokens", post(mint_access_key))
+        .route("/v1/access-keys", get(list_access_keys))
+        .route("/v1/access-keys/:id/revoke", post(revoke_access_key))
 }
 /// Longest life of a user key.
 const USER_KEY_MONTHS: u32 = 3;
@@ -56,7 +58,7 @@ struct NewKey {
     /// Used by /v1/evaluate when the call names none. Required for client keys.
     default_namespace: Option<String>,
     default_environment: Option<String>,
-    /// Client keys: flags carrying any of these tags can be read. Default `["frontend"]`.
+    /// Client keys: flags carrying any of these tags can be read, default `["frontend"]`. Service and generator keys: optional limit on /v1/evaluate, empty = any flag. Not for user keys.
     tags: Option<Vec<String>>,
     /// Addresses or CIDRs the key may be used from. Empty = anywhere.
     #[serde(default)]
@@ -103,10 +105,6 @@ fn check_ips(list: &[String]) -> Result<Vec<String>, AppError> {
         })
         .collect()
 }
-/// The one concrete name in a scope list, if there is exactly one.
-fn sole(l: &[String]) -> Option<String> {
-    (l.len() == 1 && l[0] != "*").then(|| l[0].clone())
-}
 fn opt(x: &Option<String>) -> Value {
     x.clone().map_or(Value::Null, Value::Text)
 }
@@ -123,7 +121,17 @@ async fn create_key(State(s): State<AppState>, h: HeaderMap, Json(b): Json<NewKe
     let expires_at = check_expiry(kind, b.expires_at.as_deref())?;
     let allowed_ips = check_ips(&b.allowed_ips)?;
     let c = db::connect(&s.db).await?;
-    let (mut def_ns, mut def_env) = (b.default_namespace.clone(), b.default_environment.clone());
+    let (def_ns, def_env) = (b.default_namespace.clone(), b.default_environment.clone());
+    if def_ns.as_deref().is_none_or(|x| x.trim().is_empty())
+        || def_env.as_deref().is_none_or(|x| x.trim().is_empty())
+    {
+        return Err(bad(
+            "default_namespace and default_environment are required",
+        ));
+    }
+    if kind == "user" && b.tags.as_ref().is_some_and(|t| !t.is_empty()) {
+        return Err(bad("user keys cannot have tags"));
+    }
     let mut key_tags = vec![];
     let perms = match kind {
         // acts as its creator; the stored copy is informational, authenticate reads the user live
@@ -177,6 +185,8 @@ async fn create_key(State(s): State<AppState>, h: HeaderMap, Json(b): Json<NewKe
                 .unwrap_or_else(|| environments.clone());
             check_list("edit_namespaces", &edit_namespaces)?;
             check_list("edit_environments", &edit_environments)?;
+            // service and generator keys: optional; empty = any flag (access keys copy it)
+            key_tags = tags::clean(&b.tags.clone().unwrap_or_default())?;
             Perms {
                 namespaces: b.namespaces.clone(),
                 environments,
@@ -195,9 +205,7 @@ async fn create_key(State(s): State<AppState>, h: HeaderMap, Json(b): Json<NewKe
             "an API key cannot have more access than you do".into(),
         ));
     }
-    // defaults must sit inside the key's own scope and exist; when omitted, a one-entry scope supplies them
-    def_ns = def_ns.or_else(|| sole(&perms.namespaces));
-    def_env = def_env.or_else(|| sole(&perms.environments));
+    // defaults must sit inside the key's own scope and exist
     if let Some(n) = &def_ns {
         if !covers(&perms.namespaces, n) {
             return Err(bad("default_namespace is outside the key's namespaces"));
@@ -402,6 +410,8 @@ struct UpdateKey {
     /// New expiry, RFC 3339 (user keys: at most 3 months from now).
     expires_at: Option<String>,
     allowed_ips: Option<Vec<String>>,
+    /// Same rules as at creation: client keys need at least one, user keys none.
+    tags: Option<Vec<String>>,
 }
 async fn update_key(
     State(s): State<AppState>,
@@ -412,11 +422,24 @@ async fn update_key(
     let p = authenticate(&s, &h).await?;
     let c = db::connect(&s.db).await?;
     let (name, owner, kind) = managed(&c, &p, &id).await?;
-    if b.expires_at.is_none() && b.allowed_ips.is_none() {
+    if b.expires_at.is_none() && b.allowed_ips.is_none() && b.tags.is_none() {
         return Err(bad(
-            "nothing to change: send expires_at and / or allowed_ips",
+            "nothing to change: send expires_at, allowed_ips and / or tags",
         ));
     }
+    let new_tags = match &b.tags {
+        Some(t) => {
+            let t = tags::clean(t)?;
+            if kind == "client" && t.is_empty() {
+                return Err(bad("client keys need at least one tag"));
+            }
+            if kind == "user" && !t.is_empty() {
+                return Err(bad("user keys cannot have tags"));
+            }
+            Some(t)
+        }
+        None => None,
+    };
     if let Some(e) = &b.expires_at {
         let e = check_expiry(&kind, Some(e))?;
         c.execute(
@@ -432,13 +455,21 @@ async fn update_key(
         )
         .await?;
     }
+    if let Some(t) = &new_tags {
+        // access keys minted by a generator carry a copy
+        c.execute(
+            "UPDATE api_keys SET tags = ?1 WHERE id = ?2 OR parent_id = ?2",
+            params![serde_json::to_string(t)?, id.as_str()],
+        )
+        .await?;
+    }
     db::audit(
         &c,
         &p.actor,
         "key.update",
         Target::default(),
         None,
-        Some(&json!({ "id": id, "expires_at": b.expires_at, "allowed_ips": b.allowed_ips })),
+        Some(&json!({ "id": id, "expires_at": b.expires_at, "allowed_ips": b.allowed_ips, "tags": new_tags })),
     )
     .await?;
     changed(&s, &c, &p, name, "updated", owner).await;
@@ -488,6 +519,114 @@ async fn delete_key(State(s): State<AppState>, h: HeaderMap, Path(id): Path<Stri
     changed(&s, &c, &p, name, "deleted", owner).await;
     Ok(Json(json!({ "deleted": id })))
 }
+#[derive(Deserialize, Default)]
+struct AccessQ {
+    /// only keys minted by this generator
+    generator: Option<String>,
+    /// active (default) | expired | revoked | all. A revoked or expired generator takes its access keys with it.
+    status: Option<String>,
+    /// case-insensitive match on the generator's name and owner
+    q: Option<String>,
+    page: Option<i64>,
+    per_page: Option<i64>,
+}
+/// Minted access keys, newest first. Admins see all, everyone else those of generators they created.
+/// Expired rows stay until the access log is truncated (System page), which removes those that expired before its cutoff.
+async fn list_access_keys(State(s): State<AppState>, h: HeaderMap, Query(f): Query<AccessQ>) -> R {
+    let p = authenticate(&s, &h).await?;
+    let me = p.user()?;
+    let status = f.status.unwrap_or_else(|| "active".into());
+    if !["active", "expired", "revoked", "all"].contains(&status.as_str()) {
+        return Err(bad("status must be active, expired, revoked or all"));
+    }
+    let pat = crate::paging::like(&f.q.unwrap_or_default());
+    let paging = crate::paging::Paging::new(f.page, f.per_page);
+    let c = db::connect(&s.db).await?;
+    let now = now_ms();
+    let filter = "FROM api_keys k JOIN api_keys g ON g.id = k.parent_id LEFT JOIN users u ON u.id = k.created_by
+             WHERE k.kind = 'access' AND (?1 OR k.created_by = ?2)
+               AND (?3 = '' OR k.parent_id = ?3)
+               AND (?4 = 'all'
+                    OR (?4 = 'revoked' AND (k.revoked = 1 OR g.revoked = 1))
+                    OR (?4 = 'expired' AND k.revoked = 0 AND g.revoked = 0 AND (k.expires_at <= ?5 OR g.expires_at <= ?5))
+                    OR (?4 = 'active' AND k.revoked = 0 AND g.revoked = 0 AND k.expires_at > ?5 AND (g.expires_at IS NULL OR g.expires_at > ?5)))
+               AND lower(k.name || ' ' || coalesce(u.username, '')) LIKE ?6 ESCAPE '\\'";
+    let args = || {
+        params![
+            p.admin as i64,
+            me.id.as_str(),
+            f.generator.clone().unwrap_or_default(),
+            status.as_str(),
+            now.clone(),
+            pat.as_str()
+        ]
+    };
+    let mut total = 0;
+    if paging.is_some() {
+        let mut r = c
+            .query(&format!("SELECT COUNT(*) {filter}"), args())
+            .await?;
+        total = r.next().await?.map_or(Ok(0), |r| r.get::<i64>(0))?;
+    }
+    let page_sql = paging.map_or(String::new(), |pg| {
+        format!(" LIMIT {} OFFSET {}", pg.per_page, pg.offset())
+    });
+    let mut rows = c
+        .query(
+            &format!(
+                "SELECT k.id, k.parent_id, k.name, k.role, k.namespaces, k.environments, k.revoked, g.revoked, k.created_at, k.expires_at, u.username, k.allowed_ips,
+                        (SELECT COUNT(*) FROM access_log l WHERE l.key_id = k.id),
+                        (SELECT MAX(l.ts) FROM access_log l WHERE l.key_id = k.id),
+                        (SELECT substr(group_concat(DISTINCT l.ip), 1, 200) FROM access_log l WHERE l.key_id = k.id)
+                 {filter} ORDER BY k.created_at DESC{page_sql}"
+            ),
+            args(),
+        )
+        .await?;
+    let mut out = vec![];
+    while let Some(r) = rows.next().await? {
+        let expires_at = db::s(&r, 9)?;
+        out.push(json!({
+            "id": db::s(&r, 0)?, "generator_id": db::s(&r, 1)?, "generator_name": db::s(&r, 2)?, "role": db::s(&r, 3)?,
+            "namespaces": serde_json::from_str::<serde_json::Value>(&db::s(&r, 4)?)?,
+            "environments": serde_json::from_str::<serde_json::Value>(&db::s(&r, 5)?)?,
+            "revoked": r.get::<i64>(6)? != 0, "generator_revoked": r.get::<i64>(7)? != 0,
+            "created_at": db::s(&r, 8)?, "expired": expires_at <= now, "expires_at": expires_at,
+            "created_by": db::opt(&r, 10),
+            "allowed_ips": serde_json::from_str::<serde_json::Value>(&db::s(&r, 11)?)?,
+            "calls": r.get::<i64>(12)?, "last_used": db::opt(&r, 13), "ips": db::opt(&r, 14),
+        }));
+    }
+    Ok(Json(match paging {
+        Some(pg) => pg.envelope(out, total),
+        None => json!(out),
+    }))
+}
+/// Ends one minted access key at once; its generator and sibling keys keep working.
+async fn revoke_access_key(State(s): State<AppState>, h: HeaderMap, Path(id): Path<String>) -> R {
+    let p = authenticate(&s, &h).await?;
+    let me = p.user()?;
+    let c = db::connect(&s.db).await?;
+    let n = c
+        .execute(
+            "UPDATE api_keys SET revoked = 1 WHERE id = ?1 AND kind = 'access' AND (?2 OR created_by = ?3)",
+            params![id.as_str(), p.admin as i64, me.id.as_str()],
+        )
+        .await?;
+    if n == 0 {
+        return Err(AppError::NotFound("key not found".into()));
+    }
+    db::audit(
+        &c,
+        &p.actor,
+        "key.revoke",
+        Target::default(),
+        None,
+        Some(&json!({ "id": id, "kind": "access" })),
+    )
+    .await?;
+    Ok(Json(json!({ "revoked": id })))
+}
 #[derive(Deserialize)]
 struct Mint {
     /// Seconds, 60 to 3600 (default 3600).
@@ -510,11 +649,6 @@ async fn mint_access_key(State(s): State<AppState>, h: HeaderMap, body: Option<J
          SELECT ?1, name, ?2, role, namespaces, environments, approval_envs, created_by, ?3, edit_namespaces, edit_environments, 'access', MIN(?4, COALESCE(expires_at, ?4)), default_namespace, default_environment, tags, allowed_ips, id
          FROM api_keys WHERE id = ?5",
         params![id.as_str(), sha_hex(&token), now_ms(), expires.as_str(), gen_id],
-    )
-    .await?;
-    c.execute(
-        "DELETE FROM api_keys WHERE kind = 'access' AND expires_at < ?1",
-        params![now_ms()],
     )
     .await?;
     Ok(Json(

@@ -20,23 +20,23 @@ npm run build   # exports to out/, then fails if any internal link or #anchor is
 | Header links, logo | `lib/layout.shared.tsx` |
 | Author credit, dashboard URL | `lib/shared.ts` |
 | Hover-preview overlay on links | `public/hover-preview.js` (styles in `app/global.css`) |
-| Spec preparation (server URL, tag order) | `scripts/prepare-spec.mjs` |
+| Spec preparation (server variable, tag order) | `scripts/prepare-spec.mjs` |
 | Link checker | `scripts/check-links.mjs` |
 
 ## Build-time settings
 
-The site is static, so two URLs are baked in when you build. (The `abacus-docs` container image builds with placeholders; `docker/site-entrypoint.sh` swaps in `ABACUS_PUBLIC_API_URL` / `ABACUS_PUBLIC_APP_URL` when the container starts.)
+The site is static, so the dashboard URL is baked in when you build. (The `abacus-docs` container image builds with a placeholder; `docker/site-entrypoint.sh` swaps in `ABACUS_PUBLIC_APP_URL` when the container starts.)
 
 ```bash
-NEXT_PUBLIC_API_URL=https://api.example.com \
 NEXT_PUBLIC_APP_URL=https://flags.example.com \
 npm run build
 ```
 
-- `NEXT_PUBLIC_API_URL` (default `http://localhost:8080`): the server in the API reference. Code samples and the
-  **Try in Playground** console call it from the visitor's browser, so the API must allow this site's origin
-  (`ABACUS_CORS_ORIGINS`).
 - `NEXT_PUBLIC_APP_URL` (default `http://localhost:5173`): the "Dashboard" link in the header.
+
+The API reference has no built-in server: visitors enter their abacus server URL and an authorization token on the
+[API overview](content/docs/api-overview.mdx) page (or in any endpoint's playground), and the API must allow this
+site's origin (`ABACUS_CORS_ORIGINS`).
 
 Rebuild after any API change: the reference follows `openapi.yaml`.
 

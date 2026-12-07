@@ -29,6 +29,10 @@ type Options struct {
 	Environment string
 	// ClientName is sent as X-Client-Name and shown in the access log.
 	ClientName string
+	// Country, Region and Plan are optional defaults for every evaluation; a per-call value wins.
+	Country string
+	Region  string
+	Plan    string
 	// Logger receives the SDK's logs. Nil (the default) logs nothing. Levels: Debug for every request and evaluation,
 	// Info when a generator key mints an access key, Warn when the server is unreachable, answers 5xx, 401 or 403.
 	// Keys, access keys and subject ids are never logged.
@@ -80,9 +84,8 @@ type EvaluateOptions struct {
 	Plan      string
 	EventID   string
 	Kind      string // "boolean" or "multivariate"; a mismatch is a 400
-	// Namespace and Environment override the client's defaults for this call.
-	Namespace   string
-	Environment string
+	// Namespace overrides the client's namespace for this call.
+	Namespace string
 }
 
 // Evaluation is the answer for one flag.
@@ -126,11 +129,11 @@ func (c *Client) Evaluate(ctx context.Context, flag string, opts EvaluateOptions
 	body := map[string]any{"flag": flag}
 	for k, v := range map[string]any{
 		"namespace":   pick(opts.Namespace, c.o.Namespace),
-		"environment": pick(opts.Environment, c.o.Environment),
+		"environment": pick("", c.o.Environment),
 		"subject_id":  pick(opts.SubjectID, ""),
-		"country":     pick(opts.Country, ""),
-		"region":      pick(opts.Region, ""),
-		"plan":        pick(opts.Plan, ""),
+		"country":     pick(opts.Country, c.o.Country),
+		"region":      pick(opts.Region, c.o.Region),
+		"plan":        pick(opts.Plan, c.o.Plan),
 		"event_id":    pick(opts.EventID, ""),
 		"kind":        pick(opts.Kind, ""),
 	} {

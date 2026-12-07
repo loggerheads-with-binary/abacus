@@ -331,16 +331,25 @@ async fn truncate(State(s): State<AppState>, h: HeaderMap, Json(b): Json<Truncat
             params![cutoff.as_str()],
         )
         .await?;
+    // minted access keys that expired before the cutoff go with the log rows that mention them
+    let keys_deleted = c
+        .execute(
+            "DELETE FROM api_keys WHERE kind = 'access' AND expires_at < ?1",
+            params![cutoff.as_str()],
+        )
+        .await?;
     db::audit(
         &c,
         &p.actor,
         "system.access_log.truncate",
         Target::default(),
         None,
-        Some(&json!({ "keep_days": b.keep_days, "deleted": deleted })),
+        Some(&json!({ "keep_days": b.keep_days, "deleted": deleted, "access_keys_deleted": keys_deleted })),
     )
     .await?;
-    Ok(Json(json!({ "deleted": deleted, "kept_since": cutoff })))
+    Ok(Json(
+        json!({ "deleted": deleted, "access_keys_deleted": keys_deleted, "kept_since": cutoff }),
+    ))
 }
 
 /// The audit trail always keeps at least this many days, whatever the request asks for.

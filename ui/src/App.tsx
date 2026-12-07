@@ -12,6 +12,7 @@ import ChangePassword from "./pages/ChangePassword";
 import FlagDetail from "./pages/FlagDetail";
 import Flags from "./pages/Flags";
 import Keys from "./pages/Keys";
+import AccessKeys from "./pages/AccessKeys";
 import Landing from "./pages/Landing";
 import Overview from "./pages/Overview";
 import Segments from "./pages/Segments";
@@ -59,6 +60,7 @@ export default function App() {
         <Route path="analytics" element={<Analytics />} />
         <Route path="audit" element={<Audit />} />
         <Route path="keys" element={<Keys />} />
+        <Route path="access-keys" element={<AccessKeys />} />
         <Route path="users" element={<Users />} />
         <Route path="system" element={<System />} />
         <Route path="account" element={<Account />} />

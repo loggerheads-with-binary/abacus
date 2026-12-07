@@ -36,11 +36,11 @@ A client key can only read flags tagged with one of the key's tags (default `fro
 | `plan` | The subject's plan name. |
 | `eventId` | Correlation id, echoed back and logged by the server. |
 | `kind` | `"boolean"` or `"multivariate"`. A mismatch is a 400. |
-| `namespace`, `environment` | Override the client's defaults for one call. |
+| `namespace` | Overrides the client's namespace for one call. `environment` is client-level only. |
 
 The result has `flag`, `namespace`, `environment`, `variant`, `value`, `reason`, `version`, `rule` and `eventId`.
 
-Client options: `baseUrl`, `apiKey` (required), `namespace`, `environment`, `clientName` (sent as `X-Client-Name`), `timeoutMs` (default 10000), `axiosConfig` (merged into every request) and `axios` (your own axios instance).
+Client options: `baseUrl`, `apiKey` (required), `namespace`, `environment`, `clientName` (sent as `X-Client-Name`), `timeoutMs` (default 10000), `axiosConfig` (merged into every request) and `axios` (your own axios instance). `country`, `region` and `plan` are optional defaults for every evaluation; a per-call value wins.
 
 ## Recommended: wrap evaluation in a closure
 

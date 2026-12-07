@@ -14,7 +14,8 @@ The abacus server is configured entirely through environment variables, read onc
 | `ABACUS_RP_ID` | host of `ABACUS_RP_ORIGIN` | The WebAuthn relying-party id. It must be the origin's host or a registrable suffix of it. |
 | `ABACUS_CORS_HEADERS` | `Authorization,Content-Type,X-API-Key,X-Client-Name` | Request headers browsers may send, comma-separated. |
 | `ABACUS_TRUSTED_PROXY_HOPS` | `0` | Reverse proxies you run in front of the API. Sets how the client address is read from `X-Forwarded-For` (access log, API-key IP restrictions). Too few entries in the header falls back to the connection address. **System > Maintenance > Proxy hops** works out the value. |
-| `ABACUS_CORS_ORIGINS` | empty | Extra browser origins, comma-separated, that may call the API, for example the documentation site so its [API reference](/docs/api-overview/) playground works. `ABACUS_RP_ORIGIN` is always allowed. |
+| `ABACUS_CORS_ORIGINS` | empty | Extra browser origins, comma-separated, that may call the API. **Add the origin of the documentation site** you use (scheme, host and port, no path): the [API reference](/docs/api-overview/) runs in the visitor's browser and calls your API directly, so without it the "Connect" box and the playground fail with a network error. `ABACUS_RP_ORIGIN` is always allowed. |
+| `ABACUS_UI_BASE_PATH` | empty | Read by the dashboard container (and `run.sh`), not the API. Serves the dashboard under a path prefix such as `/frontend`. Applied at start, no rebuild. See [deployment](/docs/deployment/). |
 | `ABACUS_PUBLIC_API_URL` | unset | The API's public URL. When set, the served `openapi.yaml` names it as its server, so generated clients and "try it" consoles call the right host. |
 | `ABACUS_SESSION_HOURS` | `12` | Lifetime of a login [session](/docs/authentication/#sessions), as a whole number of hours. |
 | `ABACUS_ENABLE_REDIS` | `false` | Turns on the Redis write-through cache for flag definitions and per-environment configs. Off = nothing is cached. |
@@ -27,7 +28,7 @@ The server stops if `ABACUS_RP_ORIGIN` is not a URL, if the origin and `ABACUS_R
 
 ## CORS
 
-Browsers calling the API from the dashboard need cross-origin access. The server allows the origin in `ABACUS_RP_ORIGIN` plus any listed in `ABACUS_CORS_ORIGINS`, with the methods `GET`, `POST`, `PUT`, `PATCH`, `DELETE` and the headers in `ABACUS_CORS_HEADERS` (default `Authorization`, `Content-Type`, `X-API-Key` and `X-Client-Name`). Server-to-server callers (your services using [API keys](/docs/api-keys/)) are not affected by CORS.
+Browsers calling the API from the dashboard need cross-origin access. The server allows the origin in `ABACUS_RP_ORIGIN` plus any listed in `ABACUS_CORS_ORIGINS`. The documentation site is a different origin from the dashboard, so its origin goes in `ABACUS_CORS_ORIGINS`, for example `https://docs.example.com`. The published docs at `https://loggerheads-with-binary.github.io` need the same. The server allows only these origins, with the methods `GET`, `POST`, `PUT`, `PATCH`, `DELETE` and the headers in `ABACUS_CORS_HEADERS` (default `Authorization`, `Content-Type`, `X-API-Key` and `X-Client-Name`). Server-to-server callers (your services using [API keys](/docs/api-keys/)) are not affected by CORS.
 
 ## Passkey settings
 

@@ -9,9 +9,12 @@ The abacus API is a JSON-over-HTTP API. Every endpoint below this page has its o
   The reference is generated from the server's own `openapi.yaml`, so it cannot drift from the code. You can fetch the same document from `GET /openapi.yaml` on your API host to generate a client in any language.
 </Callout>
 
+## Connect
+Enter your abacus server URL and an authorization token. Both start empty and stay in your browser (the token only for this tab). Every endpoint's playground and code samples use them. **Ping** calls [`GET /healthz`](/docs/api/meta/healthz/); **Authenticated ping** calls [`GET /v1/ping`](/docs/api/meta/ping/) with the token.
+<ApiConnection />
 ## Base URL and format
 
-- **Base URL:** wherever you deployed the API (`http://localhost:8080` in a default setup). The playground and the code samples use the URL this site was built with; see [deployment](/docs/deployment/).
+- **Base URL:** wherever you deployed the API (`http://localhost:8080` in a default setup). There is no built-in default: the playground and the code samples use the server URL you enter in [Connect](#connect).
 - **Requests with a body** are JSON: send `Content-Type: application/json`.
 - **Responses** are JSON, except `GET /healthz` (plain `ok`) and `GET /openapi.yaml` (YAML).
 - **Timestamps** are RFC 3339 strings in UTC.
@@ -60,6 +63,12 @@ A flag has one config per environment, and each config carries a **version**. Wh
 ## Find the endpoint you need
 
 <Cards>
+  <Card title="Check the server is up" href="/docs/api/meta/healthz/">
+    Ping: `GET /healthz`, no token needed.
+  </Card>
+  <Card title="Check a token works" href="/docs/api/meta/ping/">
+    Authenticated ping: `GET /v1/ping` answers `200`, or the same `401` for any bad token.
+  </Card>
   <Card title="Ask which variant a user gets" href="/docs/api/evaluation/evaluate/">
     The hot path. One call, one answer, sticky per subject. Read [evaluation](/docs/evaluation/) first for what the inputs mean.
   </Card>
@@ -114,6 +123,6 @@ curl -X POST http://localhost:8080/v1/evaluate \
 
 Each endpoint page has a **Try in Playground** button. It sends the request from your browser straight to the API, so:
 
-1. Paste a token into the **Authorization** field. A session token (`abs_…`) works, and so does an API key. The dashboard's **API keys** page can mint one.
+1. Enter your server URL, and paste a token into the **Authorization** field (or fill both in [Connect](#connect) once). A session token (`abs_…`) works, and so does an API key. The dashboard's **API keys** page can mint one.
 2. The API must allow this site's origin. If the request fails with a network error and nothing in the server log, that is cross-origin blocking: add this site's origin to `ABACUS_CORS_ORIGINS` (see [configuration](/docs/configuration/)).
 3. Requests are real. Calls to write endpoints change real data, so point the playground at a non-production API when you experiment.

@@ -22,9 +22,8 @@ export interface EvaluateOptions {
   eventId?: string;
   /** The kind you expect; a mismatch is a 400. */
   kind?: "boolean" | "multivariate";
-  /** Override the client's defaults for this call. */
+  /** Overrides the client's namespace for this call. */
   namespace?: string;
-  environment?: string;
 }
 
 export interface Evaluation<T = unknown> {
@@ -58,6 +57,10 @@ export interface ClientOptions {
   /** Optional: the key's defaults apply when unset. */
   namespace?: string;
   environment?: string;
+  /** Defaults for every evaluation; a per-call value wins. */
+  country?: string;
+  region?: string;
+  plan?: string;
   /** Sent as `X-Client-Name`, shown in the access log. */
   clientName?: string;
   /** Milliseconds before a request is aborted. Default 10000. */
@@ -96,12 +99,12 @@ export class Client {
     const body = {
       flag,
       namespace: opts.namespace ?? this.o.namespace,
-      environment: opts.environment ?? this.o.environment,
+      environment: this.o.environment,
       subject_id: opts.subjectId,
       attempt: opts.attempt,
-      country: opts.country,
-      region: opts.region,
-      plan: opts.plan,
+      country: opts.country ?? this.o.country,
+      region: opts.region ?? this.o.region,
+      plan: opts.plan ?? this.o.plan,
       event_id: opts.eventId,
       kind: opts.kind,
     };

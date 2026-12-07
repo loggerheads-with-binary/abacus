@@ -17,7 +17,9 @@ ABACUS_DATABASE_URL=abacus.db cargo run
 | `ABACUS_DATABASE_TOKEN` | – | auth token for remote libSQL |
 | `ABACUS_BIND` | `0.0.0.0:8080` | |
 | `ABACUS_CORS_HEADERS` | `Authorization,Content-Type,X-API-Key,X-Client-Name` | request headers browsers may send (CORS) |
-| `ABACUS_RP_ORIGIN` | `http://localhost:5173` | exact origin of the web UI. Passkeys are bound to it; CORS allows only it |
+| `ABACUS_CORS_ORIGINS` | empty | extra browser origins that may call the API, comma-separated: the docs site whose API reference runs in the browser (origin only, no path). `ABACUS_RP_ORIGIN` is always allowed |
+| `ABACUS_UI_BASE_PATH` | empty | path prefix to serve the dashboard under, e.g. `/frontend` (dashboard container and `run.sh`, read at start, no rebuild). See *One host, two prefixes* |
+| `ABACUS_RP_ORIGIN` | `http://localhost:5173` | exact origin of the web UI. Passkeys are bound to it; CORS always allows it |
 | `ABACUS_RP_ID` | host of the origin | WebAuthn relying-party id (a domain suffix of the origin's host) |
 | `ABACUS_SESSION_HOURS` | `12` | login session lifetime |
 | `ABACUS_ENABLE_REDIS` | `false` | turns the Redis flag cache on (see below) |
@@ -88,6 +90,22 @@ http:
 ```
 abacus has no rate limiting, so add one at the proxy for `POST /v1/auth/login`.
 
+### One host, two prefixes (`/frontend`, `/backend`)
+```
+ABACUS_UI_BASE_PATH=/frontend
+ABACUS_PUBLIC_API_URL=https://flags.example.com/backend
+ABACUS_RP_ORIGIN=https://flags.example.com
+ABACUS_RP_ID=flags.example.com
+```
+The dashboard serves itself under `/frontend` (miniserve `--route-prefix`), so the proxy forwards `/frontend/*` unchanged. The API has no prefix of its own: the proxy must strip `/backend`. Caddy:
+```
+flags.example.com {
+	handle_path /backend/* { reverse_proxy 127.0.0.1:8080 }
+	handle /frontend/*     { reverse_proxy 127.0.0.1:5173 }
+}
+```
+Dashboard and API share an origin, so CORS does not apply to the dashboard. Restart the dashboard after changing the prefix.
+
 ### Documentation
 The dashboard links to the docs at `ABACUS_PUBLIC_DOCS_URL`. `.env.example` sets it to the copy published on GitHub Pages, so most installs need nothing here: the dashboard links to the docs for the version in `ABACUS_VERSION` (`.../abacus/1.2.3/`, `.../abacus/1.2/` or `.../abacus/latest/`). That copy shows example host names in its API samples, and its try-it console cannot reach your API.
 
@@ -97,6 +115,7 @@ docker compose --profile docs up -d
 ABACUS_PUBLIC_DOCS_URL=https://docs.example.com     # proxy docs.example.com to 127.0.0.1:4321
 ABACUS_CORS_ORIGINS=https://docs.example.com        # lets the try-it console call the API
 ```
+The published docs run their try-it console in your browser on `https://loggerheads-with-binary.github.io`. To use that console against your API, add that origin to `ABACUS_CORS_ORIGINS` too (`.env.example` lists it as a comment).
 
 **Maintainers:** pushing a `v*` tag publishes the images and the docs (`pages` job in `.github/workflows/release.yml`), which commits the versioned folders to the `gh-pages` branch. After the first release, set Settings > Pages > Source to "Deploy from a branch", `gh-pages`, `/ (root)`. For a fork, change the URL in `.env.example` and `docker-compose.yml`.
 
@@ -289,7 +308,7 @@ no password-reset or lost-passkey recovery, no MFA on top of passwords.
 ## Dashboard, API reference and docs
 
 - `ui/`: React dashboard (Vite, Mantine). `/` is the landing page with sign-in, and links to the documentation and API reference. Login (password or passkey), flags and per-environment config editing, promotion with approvals, users, API keys, audit log. Dev: `cd ui && npm ci && npm run dev` (port 5173).
-- `site/`: documentation and API reference (Fumadocs on Next.js, **static export** to `site/out`). The API reference is generated from `openapi.yaml` (one page per endpoint, with schemas, code samples in several languages and a try-it console). `NEXT_PUBLIC_API_URL` and `NEXT_PUBLIC_APP_URL` are baked in at build time; add the docs origin to `ABACUS_CORS_ORIGINS` so the console works. See `site/README.md`.
+- `site/`: documentation and API reference (Fumadocs on Next.js, **static export** to `site/out`). The API reference is generated from `openapi.yaml` (one page per endpoint, with schemas, code samples in several languages and a try-it console). ``NEXT_PUBLIC_APP_URL` is baked in at build time. Visitors enter their API URL in the docs, so add the docs origin to `ABACUS_CORS_ORIGINS` on the API so the console works. See `site/README.md`.
 - The dashboard reads `/config.json` at runtime (`apiUrl`, `docsUrl`), so one build runs anywhere.
 
 ## Build and deploy
@@ -310,7 +329,7 @@ The dashboard reads its API address at runtime from `/config.json`, so the same 
 
 | Service | Set |
 |---|---|
-| API (`api`) | `ABACUS_RP_ORIGIN=https://<dashboard-url>` (the browser origin; CORS allows only this), `ABACUS_RP_ID=<dashboard host>`, `ABACUS_PUBLIC_DOCS_URL=<docs url>` |
+| API (`api`) | `ABACUS_RP_ORIGIN=https://<dashboard-url>` (the browser origin; CORS always allows it), `ABACUS_CORS_ORIGINS=https://<docs-url>` (the docs origin, so its try-it console can call the API), `ABACUS_RP_ID=<dashboard host>`, `ABACUS_PUBLIC_DOCS_URL=<docs url>` |
 | Dashboard (`ui`) | `ABACUS_PUBLIC_API_URL=https://<api-url>` (written to `/config.json` at container start), `ABACUS_PUBLIC_DOCS_URL=<docs url>` |
 
 - The API listens on `$PORT` when `ABACUS_BIND` is unset, and the dashboard container serves on `$PORT`, as Cloud Run sets it.

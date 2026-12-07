@@ -77,6 +77,8 @@ pub struct Entry {
     pub reason: String,
     pub version: i64,
     pub actor: String,
+    /// api_keys.id of the calling key; None for dashboard users.
+    pub key_id: Option<String>,
     pub outcome: &'static str,
     pub client: Client,
     /// Targeting attributes, normalized (see `eval::attributes`).
@@ -227,8 +229,8 @@ async fn insert(db: &Database, batch: &[(String, Entry)]) -> Result<(), AppError
         .await?;
     for (ts, e) in batch {
         tx.execute(
-            "INSERT INTO access_log(ts, namespace, flag, env, event_id, subject_id, attempt, variant, value, reason, version, actor, outcome, key_name, client_name, ip, tags, country, region, plan)
-             VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14,?15,?16,?17,?18,?19,?20)",
+            "INSERT INTO access_log(ts, namespace, flag, env, event_id, subject_id, attempt, variant, value, reason, version, actor, outcome, key_name, client_name, ip, tags, country, region, plan, key_id)
+             VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14,?15,?16,?17,?18,?19,?20,?21)",
             params![
                 ts.as_str(),
                 e.namespace.as_str(),
@@ -249,7 +251,8 @@ async fn insert(db: &Database, batch: &[(String, Entry)]) -> Result<(), AppError
                 serde_json::to_string(&e.client.tags)?,
                 nullable(e.country.as_deref()),
                 nullable(e.region.as_deref()),
-                nullable(e.plan.as_deref())
+                nullable(e.plan.as_deref()),
+                nullable(e.key_id.as_deref())
             ],
         )
         .await?;
@@ -891,7 +894,8 @@ mod tests {
     const SCHEMA: &str = concat!(
         include_str!("../migrations/0004_access_log.sql"),
         include_str!("../migrations/0007_access_log_clients.sql"),
-        include_str!("../migrations/0015_access_log_targeting.sql")
+        include_str!("../migrations/0015_access_log_targeting.sql"),
+        include_str!("../migrations/0018_access_log_key_id.sql")
     );
 
     /// A real table with `n` rows in two namespaces: "default" (n rows) and "other" (5 rows the caller must never see).
@@ -942,6 +946,7 @@ mod tests {
             reason: "rule".into(),
             version: 1,
             actor: "key:ci".into(),
+            key_id: None,
             outcome: "ok",
             client: Client::default(),
             country: country.map(Into::into),

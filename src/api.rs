@@ -1249,6 +1249,7 @@ async fn evaluate(
             reason: outcome.into(),
             version: 0,
             actor: p.actor.clone(),
+            key_id: p.key_id.clone(),
             outcome,
             client: client.clone(),
             country: country.clone(),
@@ -1260,7 +1261,7 @@ async fn evaluate(
         miss("unknown_flag");
         return Err(AppError::NotFound("flag not found".into()));
     };
-    // Client keys see only flags tagged for them. A flag outside their tags answers like a missing one.
+    // Tag-limited keys see only flags tagged for them. A flag outside their tags answers like a missing one.
     if let Some(allowed) = &p.tags {
         let c = db::connect(&s.db).await?;
         let mut r = c
@@ -1322,6 +1323,7 @@ async fn evaluate(
         reason: out.reason.to_string(),
         version,
         actor: p.actor.clone(),
+        key_id: p.key_id.clone(),
         outcome: "ok",
         client,
         country,

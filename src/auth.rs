@@ -227,7 +227,7 @@ pub struct Principal {
     /// Used by /v1/evaluate when the request names no namespace / environment.
     pub default_ns: Option<String>,
     pub default_env: Option<String>,
-    /// Client keys only: the flag tags this key may look up.
+    /// The flag tags this key may evaluate; None = any flag.
     pub tags: Option<Vec<String>>,
     /// Set for sessions only. API keys cannot manage users, keys or approvals.
     pub user: Option<UserRow>,
@@ -360,11 +360,9 @@ pub async fn authenticate_any(s: &AppState, h: &HeaderMap) -> Result<Principal, 
     let (owner_id, key_id) = (db::opt(&r, 5), db::s(&r, 13)?);
     let (default_ns, default_env) = (db::opt(&r, 9), db::opt(&r, 10));
     let actor = format!("key:{}", db::s(&r, 0)?);
-    let tags = if kind == "client" {
-        Some(serde_json::from_str(&db::s(&r, 11)?)?)
-    } else {
-        None
-    };
+    // client keys are always tag-limited (empty = nothing readable); other kinds only when they have tags
+    let key_tags: Vec<String> = serde_json::from_str(&db::s(&r, 11)?)?;
+    let tags = (kind == "client" || (kind != "user" && !key_tags.is_empty())).then_some(key_tags);
     // a user key is its owner, live: later changes to the user's access apply to the key too
     let (perms, admin) = if kind == "user" {
         let owner = owner_id.as_deref().ok_or(AppError::Unauthorized)?;
@@ -439,11 +437,17 @@ pub fn ip_allowed(list: &[String], ip: &str) -> bool {
         nb == xb && (len == 0 || (n ^ x) >> (nb - len) == 0)
     })
 }
-/// Everything except client keys (evaluate only) and generator keys (mint only).
+/// Everything except generator keys (mint only) and tag-restricted keys (evaluate only, client keys included).
 pub async fn authenticate(s: &AppState, h: &HeaderMap) -> Result<Principal, AppError> {
-    authenticate_as(s, h, &["session", "user", "service", "access"]).await
+    let p = authenticate_as(s, h, &["session", "user", "service", "access"]).await?;
+    if p.tags.is_some() {
+        return Err(AppError::Denied(
+            "API keys limited to flag tags can only call /v1/evaluate".into(),
+        ));
+    }
+    Ok(p)
 }
-/// For /v1/evaluate: like `authenticate`, plus client keys.
+/// For /v1/evaluate: like `authenticate`, plus tag-restricted and client keys.
 pub async fn authenticate_eval(s: &AppState, h: &HeaderMap) -> Result<Principal, AppError> {
     authenticate_as(s, h, &["session", "user", "service", "access", "client"]).await
 }

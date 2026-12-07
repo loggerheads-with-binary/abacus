@@ -35,6 +35,7 @@ services:
   ui:
     image: ghcr.io/loggerheads-with-binary/abacus-ui:${ABACUS_VERSION:-latest}
     environment:
+      ABACUS_UI_BASE_PATH: ${ABACUS_UI_BASE_PATH:-}
       ABACUS_PUBLIC_API_URL: ${ABACUS_PUBLIC_API_URL:-http://localhost:8080}
       ABACUS_PUBLIC_DOCS_URL: ${ABACUS_PUBLIC_DOCS_URL:-https://loggerheads-with-binary.github.io/abacus/${ABACUS_VERSION:-latest}}
     ports: ["127.0.0.1:${UI_PORT:-5173}:8080"]

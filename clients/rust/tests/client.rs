@@ -200,3 +200,20 @@ fn concurrent_blocking_generator_calls_mint_once() {
         .count();
     assert_eq!(mints, 1);
 }
+#[tokio::test]
+async fn client_defaults_and_per_call_override() {
+    let (url, calls) = fake();
+    let c = Client::builder(format!("{url}/"), "abc_ok")
+        .environment("prod")
+        .country("US")
+        .plan("free")
+        .build()
+        .unwrap();
+    let o = EvaluateOptions::default().set_plan("pro").set_namespace("ns");
+    c.evaluate("banner", &o).await.unwrap();
+    let body = calls.lock().unwrap()[0].2.clone();
+    assert_eq!(
+        body,
+        json!({"flag": "banner", "namespace": "ns", "environment": "prod", "country": "US", "plan": "pro"})
+    );
+}

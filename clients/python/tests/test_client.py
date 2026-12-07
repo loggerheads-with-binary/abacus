@@ -157,3 +157,10 @@ def test_logging_levels_and_no_secrets(url, caplog):
     text = caplog.text
     for secret in ("abg_gen", "aba_1", "abc_gone", "abc_ok", "user-secret-42"):
         assert secret not in text
+def test_client_defaults_per_call_wins_and_environment_not_overridable(url):
+    calls.clear()
+    c = Client(url, "abc_ok", environment="prod", country="US", plan="free")
+    c.evaluate("banner", plan="pro", namespace="ns")
+    assert calls[0][3] == {"flag": "banner", "namespace": "ns", "environment": "prod", "country": "US", "plan": "pro"}
+    with pytest.raises(TypeError):
+        c.evaluate("banner", environment="dev")

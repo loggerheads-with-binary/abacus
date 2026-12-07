@@ -25,7 +25,7 @@ if err == nil {
 }
 ```
 
-`EvaluateOptions` fields: `SubjectID`, `Attempt`, `Country`, `Region`, `Plan`, `EventID`, `Kind` (`"boolean"` or `"multivariate"`), and `Namespace` / `Environment` to override the client's defaults. Zero values are not sent. The result has `Flag`, `Namespace`, `Environment`, `Variant`, `Value` (raw JSON; use `Bool()` or `Decode(&v)`), `Reason`, `Version`, `Rule` and `EventID`.
+`EvaluateOptions` fields: `SubjectID`, `Attempt`, `Country`, `Region`, `Plan`, `EventID`, `Kind` (`"boolean"` or `"multivariate"`), and `Namespace` to override the client's namespace (the environment is client-level only). Zero values are not sent. The result has `Flag`, `Namespace`, `Environment`, `Variant`, `Value` (raw JSON; use `Bool()` or `Decode(&v)`), `Reason`, `Version`, `Rule` and `EventID`.
 
 ## Recommended: wrap evaluation in a closure
 
@@ -79,7 +79,7 @@ Both return an `error`. A key that cannot be used (unknown, revoked, expired, de
 
 Any key that may evaluate works: `abk_`, `abc_`, `abu_`, `aba_`. With a generator key (`abg_`) the client calls `POST /v1/access-tokens`, caches the short-lived `aba_` key and renews it 30 seconds before it expires. `MintAccessToken` returns one directly. Generator keys are the only keys this SDK can exchange. It cannot mint any other kind.
 
-`Namespace` and `Environment` are optional. When both are unset, the key's defaults apply.
+`Namespace` and `Environment` are optional. When both are unset, the key's defaults apply. `Country`, `Region` and `Plan` can also be set on the client as defaults; a per-call value wins.
 
 ## License
 

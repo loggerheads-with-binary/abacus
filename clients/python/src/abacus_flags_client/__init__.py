@@ -49,7 +49,6 @@ class EvaluateOptions(TypedDict, total=False):
     event_id: str  # echoed back and logged by the server
     kind: Literal["boolean", "multivariate"]  # the kind you expect; a mismatch is a 400
     namespace: str  # overrides the client's default
-    environment: str  # overrides the client's default
 
 
 @dataclass(frozen=True)
@@ -73,6 +72,7 @@ class _Base:
         namespace: Optional[str],
         environment: Optional[str],
         client_name: Optional[str],
+        defaults: Dict[str, Optional[str]],
     ):
         if not api_key:
             raise ValueError("api_key is required")
@@ -80,6 +80,7 @@ class _Base:
         self._key = api_key
         self._namespace = namespace
         self._environment = environment
+        self._defaults = defaults  # country, region, plan: per-call values win
         self._headers = {"X-Client-Name": client_name} if client_name else {}
         self._token: Optional[str] = None
         self._token_expires = 0.0
@@ -88,7 +89,7 @@ class _Base:
         unknown = set(options) - set(EvaluateOptions.__annotations__)
         if unknown:
             raise TypeError(f"evaluate() got unexpected options: {', '.join(sorted(unknown))}")
-        body: Dict[str, Any] = {"flag": flag, "namespace": self._namespace, "environment": self._environment}
+        body: Dict[str, Any] = {"flag": flag, "namespace": self._namespace, "environment": self._environment, **self._defaults}
         body.update(options)
         return {k: v for k, v in body.items() if v is not None}
 
@@ -147,6 +148,7 @@ class Client(_Base):
 
     A generator key (`abg_`) is also accepted: the client then mints and renews an access key by itself.
     `namespace` and `environment` are optional; the key's defaults apply when both are unset.
+    `country`, `region` and `plan` are optional defaults for every evaluation; a per-call value wins.
     Thread-safe. Use it as a context manager, or call `close()`.
     """
 
@@ -158,9 +160,13 @@ class Client(_Base):
         namespace: Optional[str] = None,
         environment: Optional[str] = None,
         client_name: Optional[str] = None,
+        country: Optional[str] = None,
+        region: Optional[str] = None,
+        plan: Optional[str] = None,
         timeout: float = 10.0,
     ):
-        super().__init__(base_url, api_key, namespace, environment, client_name)
+        super().__init__(base_url, api_key, namespace, environment, client_name,
+                         {"country": country, "region": region, "plan": plan})
         self._http = httpx.Client(timeout=timeout)
         self._lock = threading.Lock()
 
@@ -225,9 +231,13 @@ class AsyncClient(_Base):
         namespace: Optional[str] = None,
         environment: Optional[str] = None,
         client_name: Optional[str] = None,
+        country: Optional[str] = None,
+        region: Optional[str] = None,
+        plan: Optional[str] = None,
         timeout: float = 10.0,
     ):
-        super().__init__(base_url, api_key, namespace, environment, client_name)
+        super().__init__(base_url, api_key, namespace, environment, client_name,
+                         {"country": country, "region": region, "plan": plan})
         self._http = httpx.AsyncClient(timeout=timeout)
         self._lock: Optional[asyncio.Lock] = None  # created on first use, inside the running loop
 

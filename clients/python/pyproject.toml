@@ -5,7 +5,7 @@ build-backend = "hatchling.build"
 [project]
 name = "abacus-flags-client"
 # the release pipeline overwrites this with the git tag
-version = "0.1.0"
+version = "0.1.5"
 description = "Client-side SDK for abacus feature flags: evaluate flags, no admin actions."
 readme = "README.md"
 license = "MIT"

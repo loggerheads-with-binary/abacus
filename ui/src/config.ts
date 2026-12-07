@@ -9,7 +9,7 @@ export let config: AppConfig = { apiUrl: "http://localhost:8080", docsUrl: "http
 
 export async function loadConfig(): Promise<void> {
   try {
-    const r = await fetch("/config.json", { cache: "no-store" });
+    const r = await fetch("config.json", { cache: "no-store" });
     if (r.ok) config = { ...config, ...(await r.json()) };
   } catch {
     // keep defaults (e.g. a static host that answers unknown paths with index.html)

@@ -36,28 +36,29 @@ Apply each file once: `0001` uses `ALTER TABLE … ADD COLUMN`, which cannot be 
 abacus speaks plain HTTP. Put it behind a reverse proxy that terminates TLS, and:
 
 - Serve the dashboard over HTTPS. Browsers only allow [passkeys](/docs/authentication/#passkeys) on a secure context (and `localhost`).
-- Set `ABACUS_RP_ORIGIN` to the dashboard's exact public origin, for example `https://flags.example.com`, and `ABACUS_RP_ID` to its domain if the default (the origin's host) is not what you want. This also sets the single allowed CORS origin.
-- The dashboard reaches the API at `ABACUS_PUBLIC_API_URL` (set at container start, not at build time). If the API is on another origin, CORS allows the one above plus any in `ABACUS_CORS_ORIGINS`.
+- Set `ABACUS_RP_ORIGIN` to the dashboard's exact public origin, for example `https://flags.example.com`, and `ABACUS_RP_ID` to its domain if the default (the origin's host) is not what you want. This origin is always allowed by CORS. The docs site is a separate origin, so add it to `ABACUS_CORS_ORIGINS` as well.
+- The dashboard reaches the API at `ABACUS_PUBLIC_API_URL` (set at container start, not at build time). If the API is on another origin, CORS allows the one above plus any in `ABACUS_CORS_ORIGINS`. Add the docs site's origin there, or its API reference cannot call the API.
 - Forward the `Authorization` header unchanged.
 
 There is no built-in rate limiting or request-size limit, so apply them at the proxy, in particular to `POST /v1/auth/login`. See [limitations](/docs/limitations/).
 
 ## Dashboard and API on separate hosts
 
-The dashboard takes its API address at runtime from `/config.json` (`ABACUS_PUBLIC_API_URL`, written when the container starts), so one image works on any host. Set `ABACUS_RP_ORIGIN` on the API to the dashboard URL users open: passkeys are bound to that origin, and CORS allows only it. On Cloud Run, both services read `PORT` from the environment.
+To put the dashboard and API on one host, set `ABACUS_UI_BASE_PATH=/frontend` (the dashboard serves itself under that path; the proxy forwards `/frontend/*` unchanged) and `ABACUS_PUBLIC_API_URL=https://flags.example.com/backend`, with the proxy stripping `/backend` before it reaches the API. `ABACUS_RP_ORIGIN` stays the bare origin `https://flags.example.com`. Restart to apply.
+
+The dashboard takes its API address at runtime from `/config.json` (`ABACUS_PUBLIC_API_URL`, written when the container starts), so one image works on any host. Set `ABACUS_RP_ORIGIN` on the API to the dashboard URL users open: passkeys are bound to that origin, and CORS always allows it. Add the docs URL to `ABACUS_CORS_ORIGINS` on the API too. On Cloud Run, both services read `PORT` from the environment.
 
 ## The documentation site
 
-This site is a static export (`site/`, built with Fumadocs and Next.js): plain files in `out/` that any static host can serve. Two values are baked in at build time when you build it yourself, because there is no server to read them from. The published `abacus-docs` image instead builds with placeholders and swaps in `ABACUS_PUBLIC_API_URL` and `ABACUS_PUBLIC_APP_URL` (plus a `/config.json` with both) each time the container starts:
+This site is a static export (`site/`, built with Fumadocs and Next.js): plain files in `out/` that any static host can serve. One value is baked in at build time when you build it yourself, because there is no server to read it from. The published `abacus-docs` image instead builds with a placeholder and swaps in `ABACUS_PUBLIC_APP_URL` (plus a `/config.json`) each time the container starts. The API reference has no built-in server URL: visitors type theirs in.
 
 | Build variable | Default | Used for |
 |---|---|---|
-| `NEXT_PUBLIC_API_URL` | `http://localhost:8080` | The server in the [API reference](/docs/api-overview/): code samples and the playground call it. |
 | `NEXT_PUBLIC_APP_URL` | `http://localhost:5173` | The "Dashboard" link in the header. |
 
 ```bash
 cd site
-NEXT_PUBLIC_API_URL=https://api.example.com NEXT_PUBLIC_APP_URL=https://flags.example.com npm run build
+NEXT_PUBLIC_APP_URL=https://flags.example.com npm run build
 # the site is now in site/out
 ```
 
