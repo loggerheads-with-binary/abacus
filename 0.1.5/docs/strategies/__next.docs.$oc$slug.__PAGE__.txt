@@ -1,0 +1,56 @@
+3:"$Sreact.fragment"
+4:"/abacus/0.1.5/_next/static/chunks/0x9w2cg58_i0f.js"
+5:"/abacus/0.1.5/_next/static/chunks/0dnk0o1y3qmvu.js"
+6:"/abacus/0.1.5/_next/static/chunks/1yff8alamo4nq.js"
+7:"/abacus/0.1.5/_next/static/chunks/0ihk_tl919y13.js"
+8:"/abacus/0.1.5/_next/static/chunks/2r6xx-07elvx1.js"
+9:"/abacus/0.1.5/_next/static/chunks/25gy9iosvlq67.js"
+a:I[39756,["$4","$5","$6","$7","$8","$9"],"default"]
+b:I[37457,["$4","$5","$6","$7","$8","$9"],"default"]
+10:"/abacus/0.1.5/_next/static/chunks/3bgiacqk-eqia.js"
+11:"/abacus/0.1.5/_next/static/chunks/1swdzf04-kbm-.js"
+12:"/abacus/0.1.5/_next/static/chunks/15w-souodf6ih.js"
+13:"/abacus/0.1.5/_next/static/chunks/3s7zkhk8pyjg2.js"
+14:"/abacus/0.1.5/_next/static/chunks/40gbu9qnpwc-v.js"
+15:"/abacus/0.1.5/_next/static/chunks/32w7ur9ngqqrc.js"
+16:I[46830,["$4","$5","$6","$7","$8","$9","$10","$11","$12","$13","$14","$15"],"DocsPage"]
+17:I[46830,["$4","$5","$6","$7","$8","$9","$10","$11","$12","$13","$14","$15"],"DocsTitle"]
+18:I[46830,["$4","$5","$6","$7","$8","$9","$10","$11","$12","$13","$14","$15"],"DocsDescription"]
+19:I[46830,["$4","$5","$6","$7","$8","$9","$10","$11","$12","$13","$14","$15"],"DocsBody"]
+1a:I[47873,["$4","$5","$6","$7","$8","$9","$10","$11","$12","$13","$14","$15"],"default"]
+1b:I[94157,["$4","$5","$6","$7","$8","$9","$10","$11","$12","$13","$14","$15"],"Heading"]
+2c:"ViewportBoundary"
+2d:I[97367,["$4","$5","$6","$7","$8","$9"],"$2c"]
+2e:"MetadataBoundary"
+2f:I[97367,["$4","$5","$6","$7","$8","$9"],"$2e"]
+30:"$Sreact.suspense"
+d:X
+d:C
+e:X
+f:[["children",{"s":"__PAGE__","h":160,"d":{"r":["$","$3","c",{"children":[["$","$L16",null,{"toc":[{"depth":2,"url":"#order-of-checks","title":"Order of checks"},{"depth":2,"url":"#choosing-one","title":"Choosing one"},{"depth":2,"url":"#not-supported","title":"Not supported"}],"children":[["$","$L17",null,{"children":"Strategies"}],["$","$L18",null,{"children":"The five ways abacus decides which variant a subject gets, and what each one needs from the caller."}],["$","$L19",null,{"children":[["$","p",null,{"children":["A strategy is the rule inside an ",["$","$L1a",null,{"href":"/docs/concepts/#environment-configs","children":"environment config"}]," that turns an ",["$","$L1a",null,{"href":"/docs/evaluation/","children":"evaluation request"}]," into a variant. It is chosen by ",["$","code",null,{"children":"strategy.type"}],"."]}],"\n",["$","div",null,{"className":"relative overflow-auto prose-no-margin my-6","tabIndex":0,"children":["$","table",null,{"children":[["$","thead",null,{"children":["$","tr",null,{"children":[["$","th",null,{"children":["$","code",null,{"children":"type"}]}],["$","th",null,{"children":"What it does"}],["$","th",null,{"children":["Needs ",["$","code",null,{"children":"subject_id"}]]}],["$","th",null,{"children":["Needs ",["$","code",null,{"children":"attempt"}]]}],["$","th",null,{"children":"Depends on time"}]]}]}],["$","tbody",null,{"children":[["$","tr",null,{"children":[["$","td",null,{"children":["$","$L1a",null,{"href":"/docs/strategies/static/","children":["$","code",null,{"children":"static"}]}]}],["$","td",null,{"children":"Always one variant"}],["$","td",null,{"children":"no"}],["$","td",null,{"children":"no"}],["$","td",null,{"children":"no"}]]}],["$","tr",null,{"children":[["$","td",null,{"children":["$","$L1a",null,{"href":"/docs/strategies/percentage/","children":["$","code",null,{"children":"percentage"}]}]}],["$","td",null,{"children":"Fixed percentage buckets"}],["$","td",null,{"children":["yes, unless ",["$","code",null,{"children":"stickiness: \"random\""}]]}],["$","td",null,{"children":"no"}],["$","td",null,{"children":"no"}]]}],["$","tr",null,{"children":[["$","td",null,{"children":["$","$L1a",null,{"href":"/docs/strategies/phased/","children":["$","code",null,{"children":"phased"}]}]}],["$","td",null,{"children":"Percentage buckets that change at set times"}],["$","td",null,{"children":["yes, unless ",["$","code",null,{"children":"stickiness: \"random\""}]]}],["$","td",null,{"children":"no"}],["$","td",null,{"children":"yes"}]]}],["$","tr",null,{"children":[["$","td",null,{"children":["$","$L1a",null,{"href":"/docs/strategies/rotation/","children":["$","code",null,{"children":"rotation"}]}]}],["$","td",null,{"children":"Attempt N returns the N-th variant of a per-subject order"}],["$","td",null,{"children":"yes"}],["$","td",null,{"children":"yes"}],["$","td",null,{"children":"no"}]]}],["$","tr",null,{"children":[["$","td",null,{"children":["$","$L1a",null,{"href":"/docs/strategies/scheduled/","children":["$","code",null,{"children":"scheduled"}]}]}],["$","td",null,{"children":"One variant, switched at timestamps"}],["$","td",null,{"children":"no"}],["$","td",null,{"children":"no"}],["$","td",null,{"children":"yes"}]]}],["$","tr",null,{"children":[["$","td",null,{"children":["$","$L1a",null,{"href":"/docs/strategies/window/","children":["$","code",null,{"children":"window"}]}]}],["$","td",null,{"children":"One variant inside a daily time window in a time zone, another outside it"}],["$","td",null,{"children":"no"}],["$","td",null,{"children":"no"}],["$","td",null,{"children":"yes"}]]}]]}]]}]}],"\n",["$","p",null,{"children":["When a required input is missing, evaluation fails with ",["$","code",null,{"children":"400"}]," and the message ",["$","code",null,{"children":"'subject_id' is required by this flag's strategy"}]," (or ",["$","code",null,{"children":"'attempt'"}],"). See ",["$","$L1a",null,{"href":"/docs/errors/","children":"errors"}],"."]}],"\n",["$","$L1b",null,{"as":"h2","id":"order-of-checks","children":"Order of checks"}],"\n",["$","p",null,{"children":["Before any strategy runs, the ",["$","$L1a",null,{"href":"/docs/flags/#config-fields","children":"config"}]," is checked in this order, and the first match wins:"]}],"\n",["$","ol",null,{"children":["\n",["$","li",null,{"children":[["$","code",null,{"children":"enabled: false"}]," returns ",["$","code",null,{"children":"off_variant"}]," (reason ",["$","code",null,{"children":"disabled"}],")."]}],"\n",["$","li",null,{"children":["An entry in ",["$","code",null,{"children":"overrides"}]," for the request's ",["$","code",null,{"children":"subject_id"}]," returns that variant (reason ",["$","code",null,{"children":"override"}],")."]}],"\n",["$","li",null,{"children":["The first matching ",["$","$L1a",null,{"href":"/docs/targeting/","children":"targeting rule"}]," (country, country group, region, plan, segment) serves its variant, its percentage split or runs its own strategy (reason ","$L1c",", ","$L1d"," or ","$L1e",")."]}],"\n","$L1f","\n"]}],"\n","$L20","\n","$L21","\n","$L22","\n","$L23","\n","$L24","\n","$L25"]}]]}],["$L26","$L27","$L28","$L29"],"$L2a"]}],"p":"$@2b","v":null,"s":"$e"}}]]
+2:[["children",{"s":{"n":"slug","t":"oc","k":"strategies","s":[]},"h":64,"d":{"r":["$","$3","c",{"children":[null,["$","$La",null,{"parallelRouterKey":"children","template":["$","$Lb",null,{}]}]]}],"p":"$@c","v":"$d","s":"$e"},"c":"$Qf"}]]
+1:[["children",{"s":"docs","h":32,"c":"$Q2"}]]
+0:{"t":{"t":{"s":"","h":80,"c":"$Q1"},"h":{"r":["$","$3","h",{"children":[null,["$","$L2d",null,{"children":[["$","meta","0",{"charSet":"utf-8"}],["$","meta","1",{"name":"viewport","content":"width=device-width, initial-scale=1"}]]}],["$","$L2f",null,{"children":[["$","div",null,{"hidden":true,"children":["$","$30",null,{"name":"Next.Metadata","children":[["$","title","0",{"children":"Strategies | abacus"}],["$","meta","1",{"name":"description","content":"The five ways abacus decides which variant a subject gets, and what each one needs from the caller."}]]}]}],null]}],["$","meta",null,{"name":"next-size-adjust","content":""}]]}],"p":"$@31","v":null,"s":"$e"}},"u":"$@32","b":"GjxByhVUxOY-rmi8SzGjB"}
+33:I[97367,["$4","$5","$6","$7","$8","$9"],"OutletBoundary"]
+1c:["$","code",null,{"children":"rule"}]
+1d:["$","code",null,{"children":"rule_percentage"}]
+1e:["$","code",null,{"children":"rule_strategy"}]
+1f:["$","li",null,{"children":"The strategy runs."}]
+20:["$","$L1b",null,{"as":"h2","id":"choosing-one","children":"Choosing one"}]
+21:["$","ul",null,{"children":["\n",["$","li",null,{"children":["Same user must always see the same thing, split by percentage: ",["$","$L1a",null,{"href":"/docs/strategies/percentage/","children":"percentage"}],"."]}],"\n",["$","li",null,{"children":["Ramp from 5% to 100% over days, without people flipping back and forth: ",["$","$L1a",null,{"href":"/docs/strategies/phased/","children":"phased"}],"."]}],"\n",["$","li",null,{"children":["Show something different on each retry of the same user: ",["$","$L1a",null,{"href":"/docs/strategies/rotation/","children":"rotation"}],"."]}],"\n",["$","li",null,{"children":["Switch a plain on/off flag at midnight: ",["$","$L1a",null,{"href":"/docs/strategies/scheduled/","children":"scheduled"}],"."]}],"\n",["$","li",null,{"children":["On during business hours, every day, in a given time zone: ",["$","$L1a",null,{"href":"/docs/strategies/window/","children":"window"}],"."]}],"\n",["$","li",null,{"children":["Pin an environment to one value: ",["$","$L1a",null,{"href":"/docs/strategies/static/","children":"static"}],"."]}],"\n"]}]
+22:["$","p",null,{"children":["Every strategy above also works inside a ",["$","$L1a",null,{"href":"/docs/targeting/#strategies-in-rules","children":"targeting rule"}],", for just the regions, countries or plans the rule matches."]}]
+23:["$","p",null,{"children":["Percentage-style strategies are ",["$","strong",null,{"children":"sticky by default"}],": the variant is a pure function of the id, the ",["$","$L1a",null,{"href":"/docs/glossary/#salt","children":"salt"}]," and the weights, with nothing stored. See ",["$","$L1a",null,{"href":"/docs/bucketing/","children":"how bucketing works"}],". For worked examples, see ",["$","$L1a",null,{"href":"/docs/recipes/","children":"recipes"}],"."]}]
+24:["$","$L1b",null,{"as":"h2","id":"not-supported","children":"Not supported"}]
+25:["$","p",null,{"children":["There are no mutually exclusive experiment groups and no persisted assignments. See ",["$","$L1a",null,{"href":"/docs/limitations/","children":"limitations"}],"."]}]
+26:["$","script","script-0",{"src":"/abacus/0.1.5/_next/static/chunks/15w-souodf6ih.js","async":true}]
+27:["$","script","script-1",{"src":"/abacus/0.1.5/_next/static/chunks/3s7zkhk8pyjg2.js","async":true}]
+28:["$","script","script-2",{"src":"/abacus/0.1.5/_next/static/chunks/40gbu9qnpwc-v.js","async":true}]
+29:["$","script","script-3",{"src":"/abacus/0.1.5/_next/static/chunks/32w7ur9ngqqrc.js","async":true}]
+2a:["$","$L33",null,{"children":["$","$30",null,{"name":"Next.MetadataOutlet","children":"$@34"}]}]
+32:true
+e:300
+34:null
+e:C
+c:"$undefined"
+31:"$undefined"
+2b:"$undefined"

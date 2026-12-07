@@ -1,0 +1,57 @@
+3:"$Sreact.fragment"
+4:"/abacus/0.1.5/_next/static/chunks/0x9w2cg58_i0f.js"
+5:"/abacus/0.1.5/_next/static/chunks/0dnk0o1y3qmvu.js"
+6:"/abacus/0.1.5/_next/static/chunks/1yff8alamo4nq.js"
+7:"/abacus/0.1.5/_next/static/chunks/0ihk_tl919y13.js"
+8:"/abacus/0.1.5/_next/static/chunks/2r6xx-07elvx1.js"
+9:"/abacus/0.1.5/_next/static/chunks/25gy9iosvlq67.js"
+a:I[39756,["$4","$5","$6","$7","$8","$9"],"default"]
+b:I[37457,["$4","$5","$6","$7","$8","$9"],"default"]
+10:"/abacus/0.1.5/_next/static/chunks/3bgiacqk-eqia.js"
+11:"/abacus/0.1.5/_next/static/chunks/1swdzf04-kbm-.js"
+12:"/abacus/0.1.5/_next/static/chunks/15w-souodf6ih.js"
+13:"/abacus/0.1.5/_next/static/chunks/3s7zkhk8pyjg2.js"
+14:"/abacus/0.1.5/_next/static/chunks/40gbu9qnpwc-v.js"
+15:"/abacus/0.1.5/_next/static/chunks/32w7ur9ngqqrc.js"
+16:I[46830,["$4","$5","$6","$7","$8","$9","$10","$11","$12","$13","$14","$15"],"DocsPage"]
+17:I[46830,["$4","$5","$6","$7","$8","$9","$10","$11","$12","$13","$14","$15"],"DocsTitle"]
+18:I[46830,["$4","$5","$6","$7","$8","$9","$10","$11","$12","$13","$14","$15"],"DocsDescription"]
+19:I[46830,["$4","$5","$6","$7","$8","$9","$10","$11","$12","$13","$14","$15"],"DocsBody"]
+1a:I[94157,["$4","$5","$6","$7","$8","$9","$10","$11","$12","$13","$14","$15"],"Heading"]
+1b:I[47873,["$4","$5","$6","$7","$8","$9","$10","$11","$12","$13","$14","$15"],"default"]
+2c:"ViewportBoundary"
+2d:I[97367,["$4","$5","$6","$7","$8","$9"],"$2c"]
+2e:"MetadataBoundary"
+2f:I[97367,["$4","$5","$6","$7","$8","$9"],"$2e"]
+30:"$Sreact.suspense"
+d:X
+d:C
+e:X
+f:[["children",{"s":"__PAGE__","h":160,"d":{"r":["$","$3","c",{"children":[["$","$L16",null,{"toc":[{"depth":2,"url":"#hashing","title":"Hashing"},{"depth":2,"url":"#cumulative-ranges","title":"Cumulative ranges"},{"depth":2,"url":"#stickiness","title":"Stickiness"},{"depth":2,"url":"#salt","title":"Salt"},{"depth":2,"url":"#stability-when-weights-change","title":"Stability when weights change"},{"depth":2,"url":"#rotation-order","title":"Rotation order"},{"depth":2,"url":"#what-is-not-stored","title":"What is not stored"}],"children":[["$","$L17",null,{"children":"How bucketing works"}],["$","$L18",null,{"children":"The hash, cumulative ranges, stickiness, salt and stability rules behind percentage, phased and rotation strategies."}],["$","$L19",null,{"children":[["$","p",null,{"children":"Bucketing turns a subject id into a variant without storing any assignment. Everything is a pure function of the salt, the subject id and the weights, so any server instance gives the same answer and nothing needs to be synchronised."}],"\n",["$","$L1a",null,{"as":"h2","id":"hashing","children":"Hashing"}],"\n",["$","p",null,{"children":["For a ",["$","code",null,{"children":"subject_id"}],", abacus computes the SHA-256 of ",["$","code",null,{"children":"salt:subject_id"}],", takes the first 8 bytes as an unsigned integer, drops the low 11 bits and divides by 2^53. That gives a number in [0, 1) which is multiplied by 100 to get a ",["$","strong",null,{"children":"point"}]," between 0 and 100. The point is uniformly distributed, so a bucket of weight 20 receives about 20% of ids."]}],"\n",["$","p",null,{"children":["The ",["$","$L1b",null,{"href":"/docs/glossary/#salt","children":"salt"}]," defaults to ",["$","code",null,{"children":"<namespace>/<flag>"}],", so two flags never share bucket boundaries by accident. In the ",["$","$L1b",null,{"href":"/docs/strategies/percentage/","children":"percentage"}]," and ",["$","$L1b",null,{"href":"/docs/strategies/phased/","children":"phased"}]," strategies the point is used as described next."]}],"\n",["$","$L1a",null,{"as":"h2","id":"cumulative-ranges","children":"Cumulative ranges"}],"\n",["$","p",null,{"children":"Buckets are laid end to end in the order they are listed. With weights 50, 30, 20, the first variant owns points 0 to 50, the second 50 to 80 and the third 80 to 100. The subject receives the variant whose range contains its point."}],"\n",["$","p",null,{"children":"If rounding leaves a point past the end, the last variant that has a positive weight is used."}],"\n",["$","$L1a",null,{"as":"h2","id":"stickiness","children":"Stickiness"}],"\n",["$","p",null,{"children":[["$","$L1b",null,{"href":"/docs/strategies/percentage/","children":"Percentage"}]," and ",["$","$L1b",null,{"href":"/docs/strategies/phased/","children":"phased"}]," strategies take ",["$","code",null,{"children":"stickiness"}],":"]}],"\n",["$","ul",null,{"children":["\n",["$","li",null,{"children":[["$","code",null,{"children":"id"}]," (default): use the point computed from the subject id. The same id always gets the same variant while the config is unchanged."]}],"\n",["$","li",null,{"children":[["$","code",null,{"children":"random"}],": use a fresh random point on every call. No ",["$","code",null,{"children":"subject_id"}]," is needed and nothing is consistent."]}],"\n"]}],"\n",["$","p",null,{"children":"Stickiness here is a property of the maths, not of storage. There is no table of assignments, so changing the config changes who is where, as the next sections describe."}],"\n",["$","$L1a",null,{"as":"h2","id":"salt","children":"Salt"}],"\n",["$","p",null,{"children":"The salt is part of the hash input. Changing it gives every subject a new point, which reshuffles all assignments at once. That is useful to restart an experiment with a fresh population and a mistake if you only meant to adjust a rollout. Promotion copies the salt, so the same id lands in the same bucket across environments, as long as the weights match."}],"\n","$L1c","\n","$L1d","\n","$L1e","\n","$L1f","\n","$L20","\n","$L21","\n","$L22","\n","$L23","\n","$L24","\n","$L25"]}]]}],["$L26","$L27","$L28","$L29"],"$L2a"]}],"p":"$@2b","v":null,"s":"$e"}}]]
+2:[["children",{"s":{"n":"slug","t":"oc","k":"bucketing","s":[]},"h":64,"d":{"r":["$","$3","c",{"children":[null,["$","$La",null,{"parallelRouterKey":"children","template":["$","$Lb",null,{}]}]]}],"p":"$@c","v":"$d","s":"$e"},"c":"$Qf"}]]
+1:[["children",{"s":"docs","h":32,"c":"$Q2"}]]
+0:{"t":{"t":{"s":"","h":80,"c":"$Q1"},"h":{"r":["$","$3","h",{"children":[null,["$","$L2d",null,{"children":[["$","meta","0",{"charSet":"utf-8"}],["$","meta","1",{"name":"viewport","content":"width=device-width, initial-scale=1"}]]}],["$","$L2f",null,{"children":[["$","div",null,{"hidden":true,"children":["$","$30",null,{"name":"Next.Metadata","children":[["$","title","0",{"children":"How bucketing works | abacus"}],["$","meta","1",{"name":"description","content":"The hash, cumulative ranges, stickiness, salt and stability rules behind percentage, phased and rotation strategies."}]]}]}],null]}],["$","meta",null,{"name":"next-size-adjust","content":""}]]}],"p":"$@31","v":null,"s":"$e"}},"u":"$@32","b":"GjxByhVUxOY-rmi8SzGjB"}
+33:I[5014,["$4","$5","$6","$7","$8","$9","$10","$11","$12","$13","$14","$15"],"default"]
+34:I[97367,["$4","$5","$6","$7","$8","$9"],"OutletBoundary"]
+1c:["$","$L1a",null,{"as":"h2","id":"stability-when-weights-change","children":"Stability when weights change"}]
+1d:["$","p",null,{"children":"A subject keeps its variant for as long as that variant's range still contains its point. Therefore:"}]
+1e:["$","ul",null,{"children":["\n",["$","li",null,{"children":[["$","strong",null,{"children":"Growing the first variant"}]," (0 to w) extends its range to the right: nobody inside leaves."]}],"\n",["$","li",null,{"children":[["$","strong",null,{"children":"Growing the last variant"}]," extends its range to the left: nobody inside leaves."]}],"\n",["$","li",null,{"children":"A variant in the middle shifts if any variant before it changes size, even when its own weight is unchanged."}],"\n",["$","li",null,{"children":[["$","strong",null,{"children":"Shrinking"}]," a variant removes the part of its range that is cut off. Only subjects in that part move, and they move into the neighbouring variant."]}],"\n"]}]
+1f:["$","p",null,{"children":["So for a rollout of one new variant against a default, either order of the two is stable. With three or more variants, put the ones whose weights will change at the ends. The ",["$","$L1b",null,{"href":"/docs/strategies/phased/","children":"phased strategy"}]," relies on this, and a ",["$","code",null,{"children":"linear"}]," ramp is just a sequence of such small changes."]}]
+20:["$","div",null,{"className":"flex gap-2 my-4 rounded-xl border bg-fd-card p-3 ps-1 text-sm text-fd-card-foreground","style":{"--callout-color":"var(--color-fd-info, var(--color-fd-muted))"},"children":[["$","div",null,{"role":"none","className":"w-0.5 bg-(--callout-color)/50 rounded-sm"}],["$","$L33",null,{"icon":{"name":"info","size":24,"node":[["circle",{"cx":"12","cy":"12","r":"10","key":"1mglay"}],["path",{"d":"M12 16v-4","key":"1dtifu"}],["path",{"d":"M12 8h.01","key":"e9boi3"}]]},"className":"size-5 -me-0.5 fill-(--callout-color) text-fd-card"}],["$","div",null,{"className":"flex flex-col gap-2 min-w-0 flex-1","children":["$undefined",["$","div",null,{"className":"text-fd-muted-foreground prose-no-margin empty:hidden","children":["$","p",null,{"children":"The sticky guarantee covers the same salt and an unchanged variant order. Reordering the buckets, or changing the salt, can move anyone."}]}]]}]]}]
+21:["$","$L1a",null,{"as":"h2","id":"rotation-order","children":"Rotation order"}]
+22:["$","p",null,{"children":[["$","$L1b",null,{"href":"/docs/strategies/rotation/","children":"Rotation"}]," does not use ranges. For each variant it hashes ",["$","code",null,{"children":"salt:subject_id:variant"}]," to a number ",["$","code",null,{"children":"u"}]," in (0, 1) and computes ",["$","code",null,{"children":"u^(1/weight)"}],"; sorting by that key (largest first) gives the subject's own order. This is a weighted random shuffle: the chance that a variant comes first is proportional to its weight, and the whole order is repeatable for the same subject, salt and weights."]}]
+23:["$","p",null,{"children":["For what happens after the last variant of the order, see ",["$","$L1b",null,{"href":"/docs/strategies/rotation/#after-the-list","children":["$","code",null,{"children":"after"}]}],"."]}]
+24:["$","$L1a",null,{"as":"h2","id":"what-is-not-stored","children":"What is not stored"}]
+25:["$","p",null,{"children":["Because there are no stored assignments, abacus cannot promise that a user keeps a variant after the weights, order or salt change. If you need that guarantee, see the notes on persisted assignments in ",["$","$L1b",null,{"href":"/docs/limitations/","children":"limitations"}],"."]}]
+26:["$","script","script-0",{"src":"/abacus/0.1.5/_next/static/chunks/15w-souodf6ih.js","async":true}]
+27:["$","script","script-1",{"src":"/abacus/0.1.5/_next/static/chunks/3s7zkhk8pyjg2.js","async":true}]
+28:["$","script","script-2",{"src":"/abacus/0.1.5/_next/static/chunks/40gbu9qnpwc-v.js","async":true}]
+29:["$","script","script-3",{"src":"/abacus/0.1.5/_next/static/chunks/32w7ur9ngqqrc.js","async":true}]
+2a:["$","$L34",null,{"children":["$","$30",null,{"name":"Next.MetadataOutlet","children":"$@35"}]}]
+32:true
+e:300
+35:null
+e:C
+c:"$undefined"
+31:"$undefined"
+2b:"$undefined"
