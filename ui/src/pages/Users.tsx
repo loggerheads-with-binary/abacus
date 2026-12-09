@@ -12,7 +12,7 @@ import type { Perms, User } from "../types";
 import { describeScope, fmtTime, notifyError, notifyOk, randomPassword } from "../util";
 import { UserAvatar } from "../components/UserAvatar";
 
-type PermForm = { namespaces: string[]; environments: string[]; edit_namespaces: string[] | undefined; edit_environments: string[] | undefined; write: boolean; approval_envs: string[]; add_users: boolean; delete_users: boolean; approve: boolean };
+type PermForm = { namespaces: string[]; environments: string[]; edit_namespaces: string[] | undefined; edit_environments: string[] | undefined; write: boolean; approval_envs: string[]; add_users: boolean; delete_users: boolean; approve: boolean; version_envs: string[] };
 
 /** The permission inputs shared by creating and editing a user. */
 function PermissionFields<T extends PermForm>({ f, set, mp, namespaces, environments, approveLocked }: { f: T; set: <K extends keyof T>(k: K, v: T[K]) => void; mp: Perms; namespaces: string[]; environments: string[]; approveLocked?: boolean }) {
@@ -35,6 +35,7 @@ function PermissionFields<T extends PermForm>({ f, set, mp, namespaces, environm
         value={Array.from(new Set([...f.approval_envs, ...mp.approval_envs]))}
         onChange={(v) => set("approval_envs", v)}
       />
+      <TagsInput label="Version Management in environments" description="May roll an environment back to an earlier saved version. Only where listed." placeholder="None" data={["*", ...environments]} value={f.version_envs} onChange={(v) => set("version_envs", v)} />
       <Group>
         <Switch label="Can edit flags" checked={f.write} disabled={!mp.write} onChange={(e) => set("write", e.currentTarget.checked)} />
         <Switch label="Can add users" checked={f.add_users} disabled={!mp.add_users} onChange={(e) => set("add_users", e.currentTarget.checked)} />
@@ -65,6 +66,7 @@ function AddUserModal({ opened, onClose }: { opened: boolean; onClose: () => voi
     add_users: false,
     delete_users: false,
     approve: false,
+    version_envs: [] as string[],
   });
   const set = <K extends keyof typeof f>(k: K, v: (typeof f)[K]) => setF({ ...f, [k]: v });
   const mp = me!.permissions;
@@ -142,6 +144,7 @@ function EditPermissionsModal({ user, onClose }: { user: User; onClose: () => vo
     add_users: p.add_users,
     delete_users: p.delete_users,
     approve: p.approve,
+    version_envs: p.version_envs ?? [],
   });
   const set = <K extends keyof PermForm>(k: K, v: PermForm[K]) => setF({ ...f, [k]: v });
   const m = useMutation({
@@ -153,6 +156,7 @@ function EditPermissionsModal({ user, onClose }: { user: User; onClose: () => vo
         edit_environments: f.edit_environments ?? f.environments,
         write: f.write,
         approval_envs: f.approval_envs,
+        version_envs: f.version_envs,
         add_users: f.add_users,
         delete_users: f.delete_users,
         // the approve switch is the admins' own
@@ -308,6 +312,11 @@ export default function Users() {
                 <Table.Td>{describeScope(p.namespaces)}</Table.Td>
                 <Table.Td>
                   {describeScope(p.environments)}
+                  {p.version_envs?.length > 0 && u.role === "user" && (
+                    <Text size="xs" c="dimmed">
+                      versions: {describeScope(p.version_envs)}
+                    </Text>
+                  )}
                   {p.approval_envs.length > 0 && (
                     <Text size="xs" c="yellow.8">
                       approval: {describeScope(p.approval_envs)}

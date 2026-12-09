@@ -39,6 +39,9 @@ pub struct Entry {
     /// Version of the target config when requested; 0 = did not exist.
     pub expected_version: i64,
     pub config: EnvConfig,
+    /// Rollback requests (`from == to`): the version being restored.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub rollback_to: Option<i64>,
 }
 
 struct Approval {
@@ -114,6 +117,13 @@ fn notice_of(a: &Approval, by: &str, reason: &str, outcome: &'static str) -> not
         by: by.into(),
         requester_id: a.requested_by_user.clone(),
         outcome,
+        rollback_to: a.payload.first().and_then(|e| e.rollback_to),
+    }
+}
+
+impl Approval {
+    fn is_rollback(&self) -> bool {
+        self.from_env == self.to_env
     }
 }
 
@@ -350,6 +360,7 @@ async fn approve(
             &a.to_env,
             &e.config,
             Some(e.expected_version),
+            &p.actor,
         )
         .await
         .map_err(|err| match err {
@@ -366,7 +377,11 @@ async fn approve(
             flag: Some(&e.flag),
             env: Some(&a.to_env),
         };
-        let action = format!("config.promote:{}:approval {}", a.from_env, a.id);
+        let action = if a.is_rollback() {
+            format!("config.rollback:approval {}", a.id)
+        } else {
+            format!("config.promote:{}:approval {}", a.from_env, a.id)
+        };
         db::audit(
             &tx,
             &p.actor,
@@ -380,15 +395,19 @@ async fn approve(
     finish(&tx, &a, "approved", &p.actor, Some(&reason)).await?;
     db::audit(&tx, &p.actor, "approval.approve", target, None, Some(&json!({ "id": a.id, "approved": approved, "required": a.required, "reason": reason, "applied": true }))).await?;
     tx.commit().await?;
-    for (flag, v, cfg) in saved {
+    for (flag, (v, rev), cfg) in saved {
         s.cache
-            .put_config(&a.namespace, flag, &a.to_env, v, cfg)
+            .put_config(&a.namespace, flag, &a.to_env, v, rev, cfg)
             .await;
     }
     notice::send(
         &s,
         &c,
-        Notice::ApprovalApproved(notice_of(&a, &p.actor, &reason, "")),
+        if a.is_rollback() {
+            Notice::RollbackApproved(notice_of(&a, &p.actor, &reason, ""))
+        } else {
+            Notice::ApprovalApproved(notice_of(&a, &p.actor, &reason, ""))
+        },
     )
     .await;
     Ok(Json(
@@ -430,7 +449,11 @@ async fn reject(
     notice::send(
         &s,
         &c,
-        Notice::ApprovalClosed(notice_of(&a, &p.actor, &reason, "rejected")),
+        if a.is_rollback() {
+            Notice::RollbackClosed(notice_of(&a, &p.actor, &reason, "rejected"))
+        } else {
+            Notice::ApprovalClosed(notice_of(&a, &p.actor, &reason, "rejected"))
+        },
     )
     .await;
     Ok(Json(json!({ "status": "rejected" })))
@@ -473,7 +496,11 @@ async fn cancel(
     notice::send(
         &s,
         &c,
-        Notice::ApprovalClosed(notice_of(&a, &p.actor, &reason, "cancelled")),
+        if a.is_rollback() {
+            Notice::RollbackClosed(notice_of(&a, &p.actor, &reason, "cancelled"))
+        } else {
+            Notice::ApprovalClosed(notice_of(&a, &p.actor, &reason, "cancelled"))
+        },
     )
     .await;
     Ok(Json(json!({ "status": "cancelled" })))

@@ -1,0 +1,5 @@
+{{ d.by }} {{ d.outcome }} the rollback of {{ d.flags_text() }} in {{ d.to }} to version {{ d.rollback_label() }} in {{ d.ns }}. Nothing was changed.
+
+Reason: {{ d.reason }}
+
+Open Abacus: {{ url }}

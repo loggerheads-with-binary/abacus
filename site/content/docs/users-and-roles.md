@@ -29,6 +29,7 @@ A `user` has these, set when it is created:
 | `environments` | Environment names the user can access, or `["*"]`. |
 | `write` | May create flags, edit configs and promote. Without it the user can read and evaluate only. |
 | `approval_envs` | Environments where the user cannot write directly and promotions need [approval](/docs/approvals/). |
+| `version_envs` | Environments where the user holds Version Management and may [roll back](/docs/versions/#rolling-back) a config. Not implied by `write`. Admins hold it everywhere. |
 | `add_users` | May [create users](#adding-users). |
 | `delete_users` | May [delete users](#deleting-users). |
 
@@ -50,7 +51,7 @@ Otherwise the call fails with `403 a user can only be given permissions you hold
 The new user starts with `must_change_password` set, so the temporary password works only to reach the [password change](/docs/authentication/#forced-password-change). Usernames follow the [naming rules](/docs/concepts/#namespaces); passwords are 8 to 256 characters. A duplicate username returns `409 already exists`.
 
 ## Changing a user's permissions
-`PATCH /v1/users/{username}` changes the permissions of an existing user. Send only the fields to change: `namespaces`, `environments`, `edit_namespaces`, `edit_environments`, `write`, `approval_envs`, `add_users`, `delete_users` and `approve`. The dashboard's **Permissions** button on the Users page does the same.
+`PATCH /v1/users/{username}` changes the permissions of an existing user. Send only the fields to change: `namespaces`, `environments`, `edit_namespaces`, `edit_environments`, `write`, `approval_envs`, `version_envs`, `add_users`, `delete_users` and `approve`. The dashboard's **Permissions** button on the Users page does the same.
 - The new permissions are read on the user's **next request**. Nothing cascades: sessions stay signed in, and API keys they created keep the scope they were created with.
 - The rules are those of creating a user. The caller needs `add_users` or the admin role, and the result must be less than or equal to the caller's own permissions (`403 a user can only be given permissions you hold yourself (and must inherit your approval requirements)`). The target must not hold more than the caller (`403 that user holds permissions beyond yours`).
 - Only users have permissions to change: an admin or the super admin holds everything (`400`), and you cannot change your own (`400`).

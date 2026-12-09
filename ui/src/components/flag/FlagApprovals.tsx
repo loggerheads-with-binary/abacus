@@ -4,7 +4,7 @@ import { useState } from "react";
 import { useApprovals } from "../../hooks";
 import { ApprovalDetail } from "../../pages/Approvals";
 import type { ApprovalRequest, Flag } from "../../types";
-import { EmptyState, ago } from "../ui";
+import { ApprovalRoute, EmptyState, ago } from "../ui";
 
 const color = { pending: "yellow", approved: "teal", rejected: "red", cancelled: "gray" } as const;
 
@@ -15,7 +15,7 @@ export function FlagApprovals({ flag, env }: { flag: Flag; env: string }) {
   const rows = (q.data ?? []).filter((a) => a.namespace === flag.namespace && (a.to === env || a.from === env) && a.changes.some((c) => c.flag === flag.key));
   if (q.isError) return <Text c="red">{q.error.message}</Text>;
   if (q.data && rows.length === 0) {
-    return <EmptyState icon={IconChecklist} title="No promotion requests" text={`Nothing has been requested for ${flag.key} to or from ${env}. Promotions into environments that need approval appear here.`} />;
+    return <EmptyState icon={IconChecklist} title="No requests" text={`Nothing has been requested for ${flag.key} to or from ${env}. Promotions and rollbacks of environments that need approval appear here.`} />;
   }
   return (
     <>
@@ -23,7 +23,7 @@ export function FlagApprovals({ flag, env }: { flag: Flag; env: string }) {
         <Table highlightOnHover verticalSpacing="sm" horizontalSpacing="md" miw={720}>
           <Table.Thead>
             <Table.Tr>
-              <Table.Th>Promotion</Table.Th>
+              <Table.Th>Request</Table.Th>
               <Table.Th>Reason</Table.Th>
               <Table.Th>Requested by</Table.Th>
               <Table.Th>Approvals</Table.Th>
@@ -35,7 +35,7 @@ export function FlagApprovals({ flag, env }: { flag: Flag; env: string }) {
             {rows.map((a) => (
               <Table.Tr key={a.id} style={{ cursor: "pointer" }} onClick={() => setOpen(a)}>
                 <Table.Td>
-                  {a.from} → <b>{a.to}</b>
+                  <ApprovalRoute a={a} />
                 </Table.Td>
                 <Table.Td maw={260}>
                   <Text size="sm" truncate>
@@ -57,7 +57,7 @@ export function FlagApprovals({ flag, env }: { flag: Flag; env: string }) {
           </Table.Tbody>
         </Table>
       </Card>
-      <Modal opened={!!open} onClose={() => setOpen(null)} title="Promotion request" size="lg">
+      <Modal opened={!!open} onClose={() => setOpen(null)} title={open?.from === open?.to ? "Rollback request" : "Promotion request"} size="lg">
         {open && <ApprovalDetail a={open} onClose={() => setOpen(null)} />}
       </Modal>
     </>

@@ -5,9 +5,9 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
 import { del, get, post, put } from "../api";
 import { useAuth } from "../auth";
-import { CountryPicker, PLANS, uniq } from "../components/TargetingEditor";
+import { CountryPicker, uniq } from "../components/TargetingEditor";
 import { EmptyState, PageHeader } from "../components/ui";
-import { useSegments } from "../hooks";
+import { usePlans, useSegments } from "../hooks";
 import { useNs } from "../ns";
 import type { Segment } from "../types";
 import { covers, notifyError, notifyOk } from "../util";
@@ -17,6 +17,7 @@ const NAME = /^[a-z0-9_.-]{1,64}$/;
 function Editor({ ns, segment, onClose }: { ns: string; segment: Segment | null; onClose: () => void }) {
   const qc = useQueryClient();
   const others = (useSegments(ns).data ?? []).map((s) => s.name).filter((n) => n !== segment?.name);
+  const planNames = (usePlans().data ?? []).map((p) => p.name);
   const [nested, setNested] = useState(segment?.segments ?? []);
   const [negate, setNegate] = useState(segment?.negate ?? false);
   const [name, setName] = useState(segment?.name ?? "");
@@ -48,7 +49,7 @@ function Editor({ ns, segment, onClose }: { ns: string; segment: Segment | null;
         </Text>
         <CountryPicker countries={countries} groups={groups} onChange={(c, g) => { setCountries(c); setGroups(g); }} />
         <TagsInput label="Regions" description="Sub-country or provider regions, e.g. US-CA, IN-KA, asia-south1. Type, then Enter." placeholder="Any region" value={regions} onChange={(r) => setRegions(uniq(r))} />
-        <TagsInput label="Plans" description="Exact plan names your service sends." placeholder="Any plan" data={PLANS} value={plans} onChange={setPlans} />
+        <TagsInput label="Plans" description="Exact plan names your service sends." placeholder="Any plan" data={planNames} value={plans} onChange={setPlans} />
         <MultiSelect
           label="Nested segments"
           description="The subject must also be in at least one of these. A segment cannot include itself or form a loop."

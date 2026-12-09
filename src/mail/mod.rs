@@ -357,6 +357,7 @@ mod tests {
             by: "user:eve".into(),
             requester_id: Some("id-eve".into()),
             outcome: "",
+            rollback_to: None,
         };
         let m = plan(&c, &Notice::ApprovalRequested(a), "https://x/login")
             .await

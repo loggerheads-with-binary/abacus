@@ -1,9 +1,7 @@
-import { ActionIcon, Button, Group, MultiSelect, Paper, SegmentedControl, Select, Stack, Switch, TagsInput, Text, TextInput } from "@mantine/core";
+import { ActionIcon, Button, Group, MultiSelect, Paper, Stack, Switch, TagsInput, Text, TextInput } from "@mantine/core";
 import { IconArrowDown, IconArrowUp, IconPlus, IconTrash } from "@tabler/icons-react";
-import { useCountryGroups, useRegions, useSegments } from "../hooks";
-import type { Flag, Rule } from "../types";
-import { evenSplit } from "../util";
-import { BucketsEditor } from "./Split";
+import { useCountryGroups, usePlans, useRegions, useSegments } from "../hooks";
+import type { Flag, Rule, Strategy } from "../types";
 import { defaultStrategy, StrategyEditor } from "./StrategyEditor";
 
 const regionNames = new Intl.DisplayNames(["en"], { type: "region" });
@@ -13,7 +11,6 @@ export const COUNTRIES = A_Z.flatMap((a) => A_Z.map((b) => a + b))
   .filter((c) => !["EU", "EZ", "UN", "ZZ", "QO", "XA", "XB"].includes(c))
   .map((c) => ({ value: c, label: `${c} · ${regionNames.of(c) ?? c}` }))
   .filter((c) => !c.label.endsWith(` · ${c.value}`));
-export const PLANS = ["free", "trial", "starter", "pro", "team", "business", "enterprise"];
 
 export const uniq = (xs: string[]) => [...new Set(xs.map((x) => x.trim()).filter(Boolean))];
 
@@ -44,8 +41,10 @@ export function CountryPicker({ countries, groups, onChange }: { countries: stri
 function RuleEditor({ flag, value, onChange }: { flag: Flag; value: Rule; onChange: (r: Rule) => void }) {
   const ns = flag.namespace;
   const keys = flag.variants.map((v) => v.key);
-  const mode = value.strategy ? "strategy" : value.buckets ? "split" : "variant";
+  // rules saved before strategies became the only picker still hold a bare variant or split: show them as the equivalent strategy
+  const strategy: Strategy = value.strategy ?? (value.buckets ? { type: "percentage", stickiness: "id", buckets: value.buckets } : { type: "static", variant: value.variant ?? keys[0] });
   const regionNames = (useRegions().data ?? []).flatMap((r) => [r.name, ...r.aliases]);
+  const planNames = (usePlans().data ?? []).map((p) => p.name);
   const segments = useSegments(ns).data ?? [];
   const known = new Set(segments.map((s) => s.name));
   const missing = (value.segments ?? []).filter((n) => !known.has(n));
@@ -76,7 +75,7 @@ function RuleEditor({ flag, value, onChange }: { flag: Flag; value: Rule; onChan
         label="Plans"
         description="Exact plan names your service sends."
         placeholder="Any plan"
-        data={PLANS}
+        data={planNames}
         value={value.plans ?? []}
         onChange={(plans) => onChange({ ...value, plans })}
       />
@@ -85,46 +84,16 @@ function RuleEditor({ flag, value, onChange }: { flag: Flag; value: Rule; onChan
         checked={!!value.negate}
         onChange={(e) => onChange({ ...value, negate: e.currentTarget.checked })}
       />
-      <Group gap="sm">
-        <Text size="sm">Serve</Text>
-        <SegmentedControl
-          size="xs"
-          data={[
-            { value: "variant", label: "Variant" },
-            { value: "split", label: "Percentage split" },
-            { value: "strategy", label: "Strategy" },
-          ]}
-          value={mode}
-          onChange={(m) => {
-            const base = { ...value, variant: undefined, buckets: undefined, strategy: undefined };
-            onChange(m === "split" ? { ...base, buckets: evenSplit(keys) } : m === "strategy" ? { ...base, strategy: defaultStrategy("percentage", flag) } : { ...base, variant: keys[0] });
-          }}
-        />
-      </Group>
-      {mode === "split" && (
-        <>
-          <Text size="xs" c="dimmed">
-            Needs subject_id. Uses the flag's salt, so a subject keeps its bucket.
-          </Text>
-          <BucketsEditor variants={keys} value={value.buckets!} onChange={(buckets) => onChange({ ...value, buckets })} />
-        </>
-      )}
-      {mode === "strategy" && (
-        <>
-          <Text size="xs" c="dimmed">
-            Runs for the subjects this rule matches, instead of the environment's own strategy. Subject ids, attempts and times work the same way.
-          </Text>
-          <StrategyEditor flag={flag} value={value.strategy!} onChange={(strategy) => onChange({ ...value, strategy })} />
-        </>
-      )}
-      {mode === "variant" && <Select w={180} allowDeselect={false} data={keys} value={value.variant ?? keys[0]} onChange={(v) => v && onChange({ ...value, variant: v })} />}
+      <Text size="xs" c="dimmed">
+        What to serve the subjects this rule matches. Subject ids, attempts and times work the same way as in the environment's strategy.
+      </Text>
+      <StrategyEditor flag={flag} value={strategy} onChange={(strategy) => onChange({ ...value, variant: undefined, buckets: undefined, strategy })} />
     </Stack>
   );
 }
 
 /** Ordered targeting rules: first match wins, after overrides and before the strategy. */
 export function TargetingEditor({ flag, value, onChange }: { flag: Flag; value: Rule[]; onChange: (r: Rule[]) => void }) {
-  const keys = flag.variants.map((v) => v.key);
   const move = (i: number, d: number) => {
     const next = [...value];
     [next[i], next[i + d]] = [next[i + d], next[i]];
@@ -153,7 +122,7 @@ export function TargetingEditor({ flag, value, onChange }: { flag: Flag; value: 
           <RuleEditor flag={flag} value={r} onChange={(n) => onChange(value.map((x, j) => (j === i ? n : x)))} />
         </Paper>
       ))}
-      <Button variant="default" size="xs" w="fit-content" leftSection={<IconPlus size={14} />} onClick={() => onChange([...value, { countries: [], country_groups: [], regions: [], plans: [], variant: keys[0] }])}>
+      <Button variant="default" size="xs" w="fit-content" leftSection={<IconPlus size={14} />} onClick={() => onChange([...value, { countries: [], country_groups: [], regions: [], plans: [], strategy: defaultStrategy("static", flag) }])}>
         Add rule
       </Button>
     </Stack>

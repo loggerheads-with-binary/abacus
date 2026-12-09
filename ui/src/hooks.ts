@@ -1,7 +1,7 @@
 import { keepPreviousData, useInfiniteQuery, useQuery } from "@tanstack/react-query";
 import { useState } from "react";
 import { get } from "./api";
-import type { ApprovalRequest, CountryGroup, EnvInfo, Flag, FlagDetail, JsonSchemaDoc, Paged, Region, Segment, Tag } from "./types";
+import type { ApprovalRequest, CountryGroup, EnvInfo, Flag, FlagDetail, JsonSchemaDoc, Paged, Plan, Region, Segment, Tag } from "./types";
 
 export const useNamespaces = () => useQuery({ queryKey: ["namespaces"], queryFn: () => get<string[]>("/v1/namespaces") });
 export const useEnvironments = () => useQuery({ queryKey: ["environments"], queryFn: () => get<string[]>("/v1/environments") });
@@ -11,6 +11,7 @@ export const useEnvDetails = () => useQuery({ queryKey: ["env-details"], queryFn
 export const useSchemas = () => useQuery({ queryKey: ["schemas"], queryFn: () => get<JsonSchemaDoc[]>("/v1/schemas") });
 export const useSegments = (ns: string) => useQuery({ queryKey: ["segments", ns], queryFn: () => get<Segment[]>(`/v1/namespaces/${ns}/segments`) });
 export const useCountryGroups = () => useQuery({ queryKey: ["country-groups"], queryFn: () => get<CountryGroup[]>("/v1/geo/groups") });
+export const usePlans = () => useQuery({ queryKey: ["plans"], queryFn: () => get<Plan[]>("/v1/plans") });
 export const useRegions = () => useQuery({ queryKey: ["regions"], queryFn: () => get<Region[]>("/v1/geo/regions") });
 export const useTags = () => useQuery({ queryKey: ["tags"], queryFn: () => get<Tag[]>("/v1/tags") });
 export const useFlags = (ns: string) =>

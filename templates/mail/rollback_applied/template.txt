@@ -1,0 +1,5 @@
+{{ d.by }} rolled {{ d.ns }}/{{ d.key }} in {{ d.env }} back to version {{ d.restored }}.
+{% if !d.reason.is_empty() %}
+Reason: {{ d.reason }}
+{% endif %}
+Open Abacus: {{ url }}

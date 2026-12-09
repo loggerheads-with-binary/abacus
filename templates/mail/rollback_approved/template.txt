@@ -1,0 +1,5 @@
+{{ d.by }} approved rolling {{ d.flags_text() }} in {{ d.to }} back to version {{ d.rollback_label() }} in {{ d.ns }}. The rollback is applied.
+
+Reason: {{ d.reason }}
+
+Open Abacus: {{ url }}

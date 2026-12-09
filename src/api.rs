@@ -57,6 +57,8 @@ pub fn router(s: AppState) -> Router {
         .merge(crate::segments::routes())
         .merge(tags::routes())
         .merge(crate::geo::routes())
+        .merge(crate::plans::routes())
+        .merge(crate::versions::routes())
         .merge(crate::system::routes())
         .merge(crate::notice::routes())
         .with_state(s)
@@ -110,7 +112,7 @@ pub fn bad(m: &str) -> AppError {
     AppError::BadRequest(m.into())
 }
 
-fn forbid_unless(ok: bool) -> Result<(), AppError> {
+pub fn forbid_unless(ok: bool) -> Result<(), AppError> {
     if ok { Ok(()) } else { Err(AppError::Forbidden) }
 }
 
@@ -966,7 +968,8 @@ async fn put_config(
     let before = db::get_config(&tx, &ns, &key, &env)
         .await?
         .map(|(_, cfg)| cfg);
-    let version = db::save_config(&tx, &ns, &key, &env, &b.config, b.if_version).await?;
+    let (version, rev) =
+        db::save_config(&tx, &ns, &key, &env, &b.config, b.if_version, &p.actor).await?;
     db::audit(
         &tx,
         &p.actor,
@@ -983,7 +986,7 @@ async fn put_config(
     db::touch_flag(&tx, &ns, &key, p.owner_id.as_deref()).await?;
     tx.commit().await?;
     s.cache
-        .put_config(&ns, &key, &env, version, &b.config)
+        .put_config(&ns, &key, &env, version, rev, &b.config)
         .await;
     notify_config(&s, &c, &p, &ns, &key, &env, before.as_ref(), &b.config).await;
     Ok(Json(json!({ "version": version })))
@@ -1013,7 +1016,7 @@ fn config_change(before: Option<&EnvConfig>, after: &EnvConfig) -> (Option<bool>
 
 /// Sends the flag emails for one config write that has already committed.
 #[allow(clippy::too_many_arguments)]
-async fn notify_config(
+pub async fn notify_config(
     s: &AppState,
     c: &libsql::Connection,
     p: &auth::Principal,
@@ -1044,6 +1047,9 @@ async fn notify_config(
         notice::send(s, c, Notice::FlagConfigUpdated(change(None))).await;
     }
 }
+
+/// A promoted flag: its key, (version, rev), the new config and the one it replaced.
+type Saved = (String, (i64, i64), EnvConfig, Option<EnvConfig>);
 
 /// Copies configs from one environment to another. Use `dry_run` to preview the diff.
 async fn promote(
@@ -1100,7 +1106,7 @@ async fn promote(
         .max(i64::from(p.needs_approval(&b.to)));
     let needs_approval = required > 0;
     let mut held: Vec<Entry> = vec![];
-    let mut saved: Vec<(String, i64, EnvConfig, Option<EnvConfig>)> = vec![];
+    let mut saved: Vec<Saved> = vec![];
     let mut out = vec![];
     for (flag, cfg) in src {
         let before = db::get_config(&tx, &ns, &flag, &b.to).await?;
@@ -1111,9 +1117,10 @@ async fn promote(
                     flag: flag.clone(),
                     expected_version: before.as_ref().map_or(0, |(v, _)| *v),
                     config: cfg.clone(),
+                    rollback_to: None,
                 });
             } else {
-                let v = db::save_config(&tx, &ns, &flag, &b.to, &cfg, None).await?;
+                let v = db::save_config(&tx, &ns, &flag, &b.to, &cfg, None, &p.actor).await?;
                 db::touch_flag(&tx, &ns, &flag, p.owner_id.as_deref()).await?;
                 saved.push((
                     flag.clone(),
@@ -1156,8 +1163,8 @@ async fn promote(
     };
     let approval_id = pending.as_ref().map(|x| x.0.clone());
     tx.commit().await?;
-    for (flag, v, cfg, _) in &saved {
-        s.cache.put_config(&ns, flag, &b.to, *v, cfg).await;
+    for (flag, (v, rev), cfg, _) in &saved {
+        s.cache.put_config(&ns, flag, &b.to, *v, *rev, cfg).await;
     }
     for (flag, _, cfg, before) in &saved {
         notify_config(&s, &c, &p, &ns, flag, &b.to, before.as_ref(), cfg).await;
@@ -1173,6 +1180,7 @@ async fn promote(
             by: p.actor.clone(),
             requester_id: p.owner_id.clone(),
             outcome: "",
+            rollback_to: None,
         };
         notice::send(&s, &c, Notice::ApprovalRequested(a)).await;
     }

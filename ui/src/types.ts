@@ -10,6 +10,8 @@ export interface Perms {
   delete_users: boolean;
   /** RBAC switch: may decide promotions in environments that name them as an approver. */
   approve: boolean;
+  /** Version Management: environments where this user may roll a config back. */
+  version_envs: string[];
 }
 
 export interface User {
@@ -178,6 +180,8 @@ export interface ApprovalChange {
   flag: string;
   expected_version: number;
   config: EnvConfig;
+  /** Set on rollback requests (`from === to`): the version being restored. */
+  rollback_to?: number;
 }
 
 export interface ApprovalRequest {
@@ -438,4 +442,33 @@ export interface Paged<T> {
   page: number;
   per_page: number;
   pages: number;
+}
+
+export interface Plan {
+  name: string;
+  description: string;
+  created_by?: string | null;
+  /** Flag configs and segments that target it. */
+  used_by: string[];
+}
+
+export interface FlagVersion {
+  version: number;
+  name: string | null;
+  /** Who first saved this config, and when (in whichever environment). */
+  created_by: string | null;
+  created_at: string;
+  /** Who last applied it to this environment, and when. */
+  applied_by: string | null;
+  applied_at: string;
+  /** Other environments that have also been on this exact version. */
+  also_in: string[];
+  comments: number;
+  current: boolean;
+}
+export interface VersionComment {
+  id: number;
+  author: string;
+  body: string;
+  created_at: string;
 }

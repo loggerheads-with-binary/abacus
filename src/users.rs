@@ -369,6 +369,8 @@ struct NewUser {
     delete_users: bool,
     #[serde(default)]
     approve: bool,
+    #[serde(default)]
+    version_envs: Vec<String>,
 }
 
 async fn create_user(State(s): State<AppState>, h: HeaderMap, Json(b): Json<NewUser>) -> R {
@@ -399,6 +401,7 @@ async fn create_user(State(s): State<AppState>, h: HeaderMap, Json(b): Json<NewU
         ("namespaces", &b.namespaces),
         ("environments", &b.environments),
         ("approval_envs", &b.approval_envs),
+        ("version_envs", &b.version_envs),
         ("edit_namespaces", &edit_namespaces),
         ("edit_environments", &edit_environments),
     ] {
@@ -417,6 +420,7 @@ async fn create_user(State(s): State<AppState>, h: HeaderMap, Json(b): Json<NewU
             add_users: b.add_users,
             delete_users: b.delete_users,
             approve: b.approve,
+            version_envs: b.version_envs,
         }
     };
     if rank(&b.role) > me.rank() || !perms.is_subset_of(&p.perms) {
@@ -439,8 +443,8 @@ async fn create_user(State(s): State<AppState>, h: HeaderMap, Json(b): Json<NewU
     let id = uuid::Uuid::new_v4().to_string();
     let hash = hash_pw(b.password).await?;
     c.execute(
-        "INSERT INTO users(id, username, password_hash, role, namespaces, environments, access, approval_envs, add_users, delete_users, must_change_password, created_by, created_at, name, email, can_approve, edit_namespaces, edit_environments)
-         VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,1,?11,?12,?13,?14,?15,?16,?17)",
+        "INSERT INTO users(id, username, password_hash, role, namespaces, environments, access, approval_envs, add_users, delete_users, must_change_password, created_by, created_at, name, email, can_approve, edit_namespaces, edit_environments, version_envs)
+         VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,1,?11,?12,?13,?14,?15,?16,?17,?18)",
         params![
             id.as_str(),
             b.username.as_str(),
@@ -458,7 +462,8 @@ async fn create_user(State(s): State<AppState>, h: HeaderMap, Json(b): Json<NewU
             text_or_null(&email),
             perms.approve as i64,
             serde_json::to_string(&perms.edit_namespaces)?,
-            serde_json::to_string(&perms.edit_environments)?
+            serde_json::to_string(&perms.edit_environments)?,
+            serde_json::to_string(&perms.version_envs)?
         ],
     )
     .await
@@ -695,6 +700,7 @@ struct UpdateBody {
     add_users: Option<bool>,
     delete_users: Option<bool>,
     approve: Option<bool>,
+    version_envs: Option<Vec<String>>,
 }
 /// Changes a user's permissions after the fact. Nothing cascades: sessions and API keys they already made are left
 /// alone, and the new permissions are read on each later request. `approve` is the global approve switch and, as it
@@ -719,7 +725,8 @@ async fn update_user(
         || b.write.is_some()
         || b.approval_envs.is_some()
         || b.add_users.is_some()
-        || b.delete_users.is_some();
+        || b.delete_users.is_some()
+        || b.version_envs.is_some();
     if b.approve.is_none() && !perms_given {
         return Err(bad("nothing to change"));
     }
@@ -752,6 +759,7 @@ async fn update_user(
             ("edit_namespaces", &b.edit_namespaces),
             ("edit_environments", &b.edit_environments),
             ("approval_envs", &b.approval_envs),
+            ("version_envs", &b.version_envs),
         ] {
             if let Some(l) = l {
                 check_list(what, l)?;
@@ -779,6 +787,7 @@ async fn update_user(
             .unwrap_or(perms.edit_environments);
         perms.write = b.write.unwrap_or(perms.write);
         perms.approval_envs = b.approval_envs.clone().unwrap_or(perms.approval_envs);
+        perms.version_envs = b.version_envs.clone().unwrap_or(perms.version_envs);
         perms.add_users = b.add_users.unwrap_or(perms.add_users);
         perms.delete_users = b.delete_users.unwrap_or(perms.delete_users);
         if !perms.is_subset_of(&p.perms) {
@@ -796,7 +805,7 @@ async fn update_user(
         .await?;
     } else {
         c.execute(
-        "UPDATE users SET namespaces = ?1, environments = ?2, access = ?3, approval_envs = ?4, add_users = ?5, delete_users = ?6, can_approve = ?7, edit_namespaces = ?8, edit_environments = ?9 WHERE id = ?10",
+        "UPDATE users SET namespaces = ?1, environments = ?2, access = ?3, approval_envs = ?4, add_users = ?5, delete_users = ?6, can_approve = ?7, edit_namespaces = ?8, edit_environments = ?9, version_envs = ?10 WHERE id = ?11",
         params![
             serde_json::to_string(&perms.namespaces)?,
             serde_json::to_string(&perms.environments)?,
@@ -807,6 +816,7 @@ async fn update_user(
             approve as i64,
             serde_json::to_string(&perms.edit_namespaces)?,
             serde_json::to_string(&perms.edit_environments)?,
+            serde_json::to_string(&perms.version_envs)?,
             target.id.as_str()
         ],
     )

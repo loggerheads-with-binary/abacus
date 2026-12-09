@@ -57,9 +57,23 @@ async fn network(
 const KINDS: &[(&str, &[&str])] = &[
     ("users", &["users"]),
     ("api_keys", &["api_keys"]),
-    ("flags", &["flags", "flag_configs", "tags", "flag_tags"]),
+    (
+        "flags",
+        &[
+            "flags",
+            "flag_configs",
+            "flag_versions",
+            "flag_env_versions",
+            "flag_version_comments",
+            "tags",
+            "flag_tags",
+        ],
+    ),
     ("schemas", &["json_schemas"]),
-    ("geo", &["regions", "region_aliases", "country_groups"]),
+    (
+        "geo",
+        &["regions", "region_aliases", "country_groups", "plans"],
+    ),
     (
         "other",
         &[

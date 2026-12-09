@@ -136,19 +136,73 @@ pub async fn get_config(
     key: &str,
     env: &str,
 ) -> Result<Option<(i64, EnvConfig)>, AppError> {
+    Ok(get_config_full(c, ns, key, env)
+        .await?
+        .map(|(v, _, cfg)| (v, cfg)))
+}
+
+/// (version, rev, config). `version` is the flag's stable version tag (the same config has the same number in
+/// every environment); `rev` counts writes to this row and orders concurrent updates and cache writes.
+pub async fn get_config_full(
+    c: &Connection,
+    ns: &str,
+    key: &str,
+    env: &str,
+) -> Result<Option<(i64, i64, EnvConfig)>, AppError> {
     let mut rows = c
         .query(
-            "SELECT version, config FROM flag_configs WHERE namespace = ?1 AND flag_key = ?2 AND env = ?3",
+            "SELECT version, rev, config FROM flag_configs WHERE namespace = ?1 AND flag_key = ?2 AND env = ?3",
             params![ns, key, env],
         )
         .await?;
     let Some(r) = rows.next().await? else {
         return Ok(None);
     };
-    Ok(Some((r.get::<i64>(0)?, serde_json::from_str(&s(&r, 1)?)?)))
+    Ok(Some((
+        r.get::<i64>(0)?,
+        r.get::<i64>(1)?,
+        serde_json::from_str(&s(&r, 2)?)?,
+    )))
+}
+
+/// The flag's version number for exactly this config: the existing one when any environment has ever had it,
+/// otherwise the next number (the flag's highest + 1), which is recorded. Numbers are never reused or renumbered.
+async fn version_of(
+    c: &Connection,
+    ns: &str,
+    key: &str,
+    json: &str,
+    actor: &str,
+    now: &str,
+) -> Result<i64, AppError> {
+    let mut r = c
+        .query(
+            "SELECT version FROM flag_versions WHERE namespace = ?1 AND flag_key = ?2 AND config = ?3",
+            params![ns, key, json],
+        )
+        .await?;
+    if let Some(row) = r.next().await? {
+        return Ok(row.get::<i64>(0)?);
+    }
+    drop(r);
+    let mut r = c
+        .query(
+            "SELECT COALESCE(MAX(version), 0) + 1 FROM flag_versions WHERE namespace = ?1 AND flag_key = ?2",
+            params![ns, key],
+        )
+        .await?;
+    let next = r.next().await?.map_or(Ok(1), |row| row.get::<i64>(0))?;
+    drop(r);
+    c.execute(
+        "INSERT INTO flag_versions(namespace, flag_key, version, config, created_by, created_at) VALUES (?1,?2,?3,?4,?5,?6)",
+        params![ns, key, next, json, actor, now],
+    )
+    .await?;
+    Ok(next)
 }
 
 /// Compare-and-swap upsert. `expected`: Some(0) = must not exist, Some(n) = current version must be n, None = overwrite.
+/// Returns (version, rev). Saving the config the environment already has changes nothing.
 pub async fn save_config(
     c: &Connection,
     ns: &str,
@@ -156,42 +210,56 @@ pub async fn save_config(
     env: &str,
     cfg: &EnvConfig,
     expected: Option<i64>,
-) -> Result<i64, AppError> {
-    let cur = get_config(c, ns, key, env).await?.map(|(v, _)| v);
+    actor: &str,
+) -> Result<(i64, i64), AppError> {
+    let cur = get_config_full(c, ns, key, env).await?;
     if let Some(e) = expected
-        && cur.unwrap_or(0) != e
+        && cur.as_ref().map_or(0, |(v, ..)| *v) != e
     {
         return Err(AppError::Conflict(format!(
             "version mismatch: current version is {}",
-            cur.unwrap_or(0)
+            cur.as_ref().map_or(0, |(v, ..)| *v)
         )));
     }
-    let next = cur.unwrap_or(0) + 1;
+    if let Some((v, rev, old)) = &cur
+        && old == cfg
+    {
+        return Ok((*v, *rev));
+    }
     let json = serde_json::to_string(cfg)?;
     let now = Utc::now().to_rfc3339();
-    let n = match cur {
-        Some(v) => {
+    let version = version_of(c, ns, key, &json, actor, &now).await?;
+    let (rev, n) = match &cur {
+        Some((_, rev, _)) => (
+            rev + 1,
             c.execute(
-                "UPDATE flag_configs SET version = ?1, config = ?2, updated_at = ?3
-                 WHERE namespace = ?4 AND flag_key = ?5 AND env = ?6 AND version = ?7",
-                params![next, json, now, ns, key, env, v],
+                "UPDATE flag_configs SET version = ?1, rev = ?2, config = ?3, updated_at = ?4
+                 WHERE namespace = ?5 AND flag_key = ?6 AND env = ?7 AND rev = ?8",
+                params![version, rev + 1, json.as_str(), now.as_str(), ns, key, env, *rev],
             )
-            .await?
-        }
-        None => {
+            .await?,
+        ),
+        None => (
+            1,
             c.execute(
-                "INSERT INTO flag_configs(namespace, flag_key, env, version, config, updated_at) VALUES (?1,?2,?3,?4,?5,?6)",
-                params![ns, key, env, next, json, now],
+                "INSERT INTO flag_configs(namespace, flag_key, env, version, rev, config, updated_at) VALUES (?1,?2,?3,?4,1,?5,?6)",
+                params![ns, key, env, version, json.as_str(), now.as_str()],
             )
-            .await?
-        }
+            .await?,
+        ),
     };
     if n == 0 {
         return Err(AppError::Conflict(
             "config changed concurrently, retry".into(),
         ));
     }
-    Ok(next)
+    c.execute(
+        "INSERT INTO flag_env_versions(namespace, flag_key, env, version, applied_by, applied_at) VALUES (?1,?2,?3,?4,?5,?6)
+         ON CONFLICT(namespace, flag_key, env, version) DO UPDATE SET applied_by = excluded.applied_by, applied_at = excluded.applied_at",
+        params![ns, key, env, version, actor, now.as_str()],
+    )
+    .await?;
+    Ok((version, rev))
 }
 
 #[derive(Default)]
@@ -276,4 +344,177 @@ pub async fn touch_flag(
     )
     .await?;
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    async fn setup() -> Connection {
+        let db = libsql::Builder::new_local(":memory:")
+            .build()
+            .await
+            .unwrap();
+        let c = db.connect().unwrap();
+        for sql in [
+            include_str!("../init.sql"),
+            include_str!("../migrations/0001_users_rbac.sql"),
+            include_str!("../migrations/0021_flag_versions.sql"),
+            include_str!("../migrations/0022_stable_versions.sql"),
+        ] {
+            c.execute_batch(sql).await.unwrap();
+        }
+        c.execute_batch(
+            "INSERT INTO namespaces VALUES ('n','t'); INSERT INTO environments(name, created_at) VALUES ('dev','t'), ('uat','t');
+             INSERT INTO flags(namespace, flag_key, kind, variants, created_at) VALUES ('n','f','multivariate','[]','t');",
+        )
+        .await
+        .unwrap();
+        c
+    }
+    fn cfg(variant: &str) -> EnvConfig {
+        serde_json::from_value(
+            serde_json::json!({ "strategy": { "type": "static", "variant": variant } }),
+        )
+        .unwrap()
+    }
+    async fn on(c: &Connection, env: &str) -> i64 {
+        get_config(c, "n", "f", env).await.unwrap().unwrap().0
+    }
+    async fn versions_of(c: &Connection, env: &str) -> Vec<i64> {
+        let mut r = c.query("SELECT version FROM flag_env_versions WHERE namespace='n' AND flag_key='f' AND env=?1 ORDER BY version", params![env]).await.unwrap();
+        let mut v = vec![];
+        while let Some(row) = r.next().await.unwrap() {
+            v.push(row.get::<i64>(0).unwrap());
+        }
+        v
+    }
+
+    #[tokio::test]
+    async fn a_config_has_one_version_number_in_every_environment() {
+        let c = setup().await;
+        let (a, b) = (cfg("a"), cfg("b"));
+        // dev: a=1, b=2. uat gets b first (it is dev's v2, so it is v2 there too), then a
+        assert_eq!(
+            save_config(&c, "n", "f", "dev", &a, None, "u")
+                .await
+                .unwrap()
+                .0,
+            1
+        );
+        assert_eq!(
+            save_config(&c, "n", "f", "dev", &b, None, "u")
+                .await
+                .unwrap()
+                .0,
+            2
+        );
+        assert_eq!(
+            save_config(&c, "n", "f", "uat", &b, None, "u")
+                .await
+                .unwrap()
+                .0,
+            2
+        );
+        assert_eq!(
+            save_config(&c, "n", "f", "uat", &a, None, "u")
+                .await
+                .unwrap()
+                .0,
+            1
+        );
+        // a config only uat has had is a new number, not uat's own counter
+        assert_eq!(
+            save_config(&c, "n", "f", "uat", &cfg("c"), None, "u")
+                .await
+                .unwrap()
+                .0,
+            3
+        );
+        // environments end up with different, overlapping sets
+        assert_eq!(versions_of(&c, "dev").await, vec![1, 2]);
+        assert_eq!(versions_of(&c, "uat").await, vec![1, 2, 3]);
+        // going back to an old config re-uses its number, and saving what is already there changes nothing
+        let (v, rev) = save_config(&c, "n", "f", "uat", &a, None, "u")
+            .await
+            .unwrap();
+        assert_eq!((on(&c, "uat").await, v), (1, 1));
+        assert_eq!(
+            save_config(&c, "n", "f", "uat", &a, None, "u")
+                .await
+                .unwrap(),
+            (1, rev)
+        );
+        // the write counter keeps rising even though the version went down
+        assert!(rev > 3);
+    }
+
+    #[tokio::test]
+    async fn migration_collapses_per_environment_numbers_into_flag_versions() {
+        let db = libsql::Builder::new_local(":memory:")
+            .build()
+            .await
+            .unwrap();
+        let c = db.connect().unwrap();
+        for sql in [
+            include_str!("../init.sql"),
+            include_str!("../migrations/0001_users_rbac.sql"),
+            include_str!("../migrations/0021_flag_versions.sql"),
+        ] {
+            c.execute_batch(sql).await.unwrap();
+        }
+        // dev went through x, y, z (v1-v3); uat only through y (its own v1) then z (v2); uat's current is z
+        c.execute_batch(
+            "INSERT INTO namespaces VALUES ('n','t'); INSERT INTO environments(name, created_at) VALUES ('dev','t'), ('uat','t');
+             INSERT INTO flags(namespace, flag_key, kind, variants, created_at) VALUES ('n','f','multivariate','[]','t');
+             INSERT INTO flag_configs(namespace, flag_key, env, version, config, updated_at) VALUES ('n','f','dev',3,'Z','t3'), ('n','f','uat',2,'Z','t4');
+             INSERT INTO flag_config_versions(namespace, flag_key, env, version, config, created_by, created_at, name) VALUES
+               ('n','f','dev',1,'X','a','t1',NULL), ('n','f','dev',2,'Y','a','t2','golden'), ('n','f','dev',3,'Z','a','t3',NULL),
+               ('n','f','uat',1,'Y','b','t3b',NULL), ('n','f','uat',2,'Z','b','t4',NULL);
+             INSERT INTO flag_version_comments(namespace, flag_key, env, version, author, body, created_at) VALUES ('n','f','uat',1,'b','ok','t');",
+        )
+        .await
+        .unwrap();
+        c.execute_batch(include_str!("../migrations/0022_stable_versions.sql"))
+            .await
+            .unwrap();
+        let one = |sql: &'static str| {
+            let c = c.clone();
+            async move {
+                c.query(sql, ())
+                    .await
+                    .unwrap()
+                    .next()
+                    .await
+                    .unwrap()
+                    .unwrap()
+                    .get::<String>(0)
+                    .unwrap()
+            }
+        };
+        // X=1, Y=2, Z=3 for the whole flag, and the name followed Y
+        assert_eq!(one("SELECT group_concat(config || version) FROM (SELECT * FROM flag_versions ORDER BY version)").await, "X1,Y2,Z3");
+        assert_eq!(
+            one("SELECT name FROM flag_versions WHERE version = 2").await,
+            "golden"
+        );
+        // both environments now name Z as 3; uat's history is Y, Z (2, 3)
+        assert_eq!(
+            one(
+                "SELECT group_concat(env || version) FROM (SELECT * FROM flag_configs ORDER BY env)"
+            )
+            .await,
+            "dev3,uat3"
+        );
+        assert_eq!(one("SELECT group_concat(version) FROM (SELECT version FROM flag_env_versions WHERE env = 'uat' ORDER BY version)").await, "2,3");
+        // the old counters live on as rev, and the comment moved to Y's new number
+        assert_eq!(
+            one("SELECT group_concat(rev) FROM (SELECT rev FROM flag_configs ORDER BY env)").await,
+            "3,2"
+        );
+        assert_eq!(
+            one("SELECT CAST(version AS TEXT) FROM flag_version_comments").await,
+            "2"
+        );
+    }
 }

@@ -11,6 +11,7 @@ import { PageHeader, SchemaFile } from "../components/ui";
 import { useSchemas } from "../hooks";
 import { Namespaces, Pipeline, Tags } from "./SystemCatalog";
 import { CountryGroups, Regions } from "./SystemGeo";
+import { Plans } from "./SystemPlans";
 import type { JsonSchemaDoc } from "../types";
 import { notifyError, notifyOk } from "../util";
 
@@ -409,7 +410,7 @@ export default function System() {
   if (!isAdmin) return <Text>Admins only.</Text>;
   return (
     <Stack>
-      <PageHeader title="System" description="Namespaces, environments, tags, regions, country groups, diagnostics, data export and import, access-log housekeeping and JSON Schemas." />
+      <PageHeader title="System" description="Namespaces, environments, tags, regions, country groups, plans, diagnostics, data export and import, access-log housekeeping and JSON Schemas." />
       <Tabs defaultValue="namespaces" keepMounted={false}>
         <Tabs.List>
           <Tabs.Tab value="namespaces">Namespaces</Tabs.Tab>
@@ -417,6 +418,7 @@ export default function System() {
           <Tabs.Tab value="tags">Tags</Tabs.Tab>
           <Tabs.Tab value="regions">Regions</Tabs.Tab>
           <Tabs.Tab value="countries">Country groups</Tabs.Tab>
+          <Tabs.Tab value="plans">Plans</Tabs.Tab>
           <Tabs.Tab value="schemas">JSON Schemas</Tabs.Tab>
           <Tabs.Tab value="data">Export / import</Tabs.Tab>
           <Tabs.Tab value="notifications">Email notifications</Tabs.Tab>
@@ -427,6 +429,7 @@ export default function System() {
         <Tabs.Panel value="tags" pt="md"><Tags /></Tabs.Panel>
         <Tabs.Panel value="regions" pt="md"><Regions /></Tabs.Panel>
         <Tabs.Panel value="countries" pt="md"><CountryGroups /></Tabs.Panel>
+        <Tabs.Panel value="plans" pt="md"><Plans /></Tabs.Panel>
         <Tabs.Panel value="schemas" pt="md"><Schemas /></Tabs.Panel>
         <Tabs.Panel value="data" pt="md"><Data /></Tabs.Panel>
         <Tabs.Panel value="notifications" pt="md"><Notifications /></Tabs.Panel>

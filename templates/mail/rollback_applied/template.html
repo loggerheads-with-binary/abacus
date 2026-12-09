@@ -1,0 +1,7 @@
+{% extends "mail/_layout.html" %}
+{% block title %}Rollback in Abacus{% endblock %}
+{% block heading %}Environment rolled back{% endblock %}
+{% block body %}
+<p style="margin:0 0 16px 0;"><strong style="color:#1f1a3d;">{{ d.by }}</strong> rolled <strong style="color:#4230a0;">{{ d.ns }}/{{ d.key }}</strong> in <strong>{{ d.env }}</strong> back to version <strong>{{ d.restored }}</strong>.</p>
+{% if !d.reason.is_empty() %}<p style="margin:0;font-size:14px;color:#6b6590;"><strong>Reason:</strong> {{ d.reason }}</p>{% endif %}
+{% endblock %}

@@ -1,7 +1,7 @@
 import { Accordion, Alert, Badge, Button, Group, Modal, MultiSelect, Select, Stack, Text, Textarea } from "@mantine/core";
 import { IconArrowRight, IconInfoCircle } from "@tabler/icons-react";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { Link } from "react-router-dom";
 import { post } from "../api";
 import { JsonDiff } from "./JsonDiff";
@@ -15,10 +15,12 @@ interface Props {
   onClose: () => void;
   /** Promote just this flag (from the flag page). Otherwise pick flags, or promote all. */
   fixedFlag?: string;
+  /** Preselect this source environment (the one being viewed). */
+  defaultFrom?: string;
 }
 
 /** Copy configs from one environment to another: preview the diff first, then apply (or request approval). */
-export function PromoteModal({ ns, opened, onClose, fixedFlag }: Props) {
+export function PromoteModal({ ns, opened, onClose, fixedFlag, defaultFrom }: Props) {
   const qc = useQueryClient();
   const envs = useEnvironments();
   const flags = useFlags(ns);
@@ -28,8 +30,16 @@ export function PromoteModal({ ns, opened, onClose, fixedFlag }: Props) {
     const a = details.find((d) => d.name === f), b = details.find((d) => d.name === t);
     return !a || !b || a.promotes_to.some((x) => x === "*" || x === t) || b.copy_from.includes(f!);
   };
-  const [from, setFrom] = useState<string | null>(null);
+  const [from, setFrom] = useState<string | null>(defaultFrom ?? null);
   const [to, setTo] = useState<string | null>(null);
+  // each time the modal opens, start from the environment being viewed and suggest the next stage
+  useEffect(() => {
+    if (!opened || !defaultFrom) return;
+    const next = (envs.data ?? [])[(envs.data ?? []).indexOf(defaultFrom) + 1];
+    setFrom(defaultFrom);
+    setTo(next && allowed(defaultFrom, next) ? next : null);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [opened, defaultFrom, envs.data, details.length]);
   const [selected, setSelected] = useState<string[]>([]);
   const [preview, setPreview] = useState<PromoteResult | null>(null);
   const [pending, setPending] = useState<string | null>(null);

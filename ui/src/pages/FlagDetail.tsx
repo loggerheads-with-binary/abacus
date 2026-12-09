@@ -1,7 +1,8 @@
 import { Alert, Badge, Button, Code, Group, Loader, Stack, TagsInput } from "@mantine/core";
 import { Tabs } from "../components/kit/Tabs";
 import { useDisclosure } from "@mantine/hooks";
-import { IconChecklist, IconGitMerge, IconHistory, IconListDetails, IconTrash } from "@tabler/icons-react";
+import { IconChecklist, IconGitMerge, IconHistory, IconVersions, IconListDetails, IconTrash } from "@tabler/icons-react";
+import { useState } from "react";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { Link, useNavigate, useParams } from "react-router-dom";
 import { del, put } from "../api";
@@ -11,6 +12,7 @@ import { EnvDot, PageHeader, StateBadge, TagBadge } from "../components/ui";
 import { AccessLog } from "../components/flag/AccessLog";
 import { FlagApprovals } from "../components/flag/FlagApprovals";
 import { HistoryTab } from "../components/flag/HistoryTab";
+import { VersionsTab } from "../components/flag/VersionsTab";
 import { PromoteModal } from "../components/PromoteModal";
 import { IconPicker } from "../components/FlagIcon";
 import { variantColor } from "../components/Split";
@@ -45,6 +47,8 @@ export default function FlagDetail() {
   const nav = useNavigate();
   const qc = useQueryClient();
   const [promoting, p] = useDisclosure();
+  // controlled so the sliding underline (which re-measures on render) follows the selection, and promote can default to it
+  const [activeEnv, setActiveEnv] = useState<string | null>(null);
   const remove = useMutation({
     mutationFn: () => del(`/v1/namespaces/${ns}/flags/${key}`),
     onSuccess: () => {
@@ -150,7 +154,7 @@ export default function FlagDetail() {
       {envList.length === 0 ? (
         <Alert color="blue">No environments are visible to you yet. An admin creates them under System.</Alert>
       ) : (
-        <Tabs defaultValue={envList[0]} keepMounted={false}>
+        <Tabs value={activeEnv ?? envList[0]} onChange={setActiveEnv} keepMounted={false}>
           <Tabs.List>
             {envList.map((e) => (
               <Tabs.Tab key={e} value={e} leftSection={<EnvDot name={e} />} rightSection={environments[e] ? <Group gap={6} wrap="nowrap"><StateBadge state={environments[e].config.enabled ? "on" : "off"} size="sm" /><Badge size="xs" variant="light" color="gray">v{environments[e].version}</Badge></Group> : <StateBadge state="unset" size="sm" />}>
@@ -170,6 +174,7 @@ export default function FlagDetail() {
                 extraTabs={[
                   { value: "access", label: "Access log", icon: <IconListDetails size={16} />, panel: <AccessLog flag={flag} env={e} /> },
                   { value: "history", label: "History", icon: <IconHistory size={16} />, panel: <HistoryTab flag={flag} env={e} /> },
+                  { value: "versions", label: "Versions", icon: <IconVersions size={16} />, panel: <VersionsTab flag={flag} env={e} /> },
                   { value: "approvals", label: "Approvals", icon: <IconChecklist size={16} />, panel: <FlagApprovals flag={flag} env={e} /> },
                 ]}
               />
@@ -178,7 +183,7 @@ export default function FlagDetail() {
         </Tabs>
       )}
 
-      <PromoteModal ns={ns} fixedFlag={key} opened={promoting} onClose={p.close} />
+      <PromoteModal ns={ns} fixedFlag={key} defaultFrom={activeEnv ?? envList[0]} opened={promoting} onClose={p.close} />
     </Stack>
   );
 }

@@ -113,6 +113,34 @@ pub const EVENTS: &[EventInfo] = &[
         cc_allowed: true,
     },
     EventInfo {
+        key: "rollback_applied",
+        label: "Environment rolled back to an earlier version",
+        who: "Flag creator and the user who rolled back",
+        default_on: false,
+        cc_allowed: true,
+    },
+    EventInfo {
+        key: "rollback_requested",
+        label: "Rollback needs approval",
+        who: "Approvers. CC: requester and flag creators",
+        default_on: false,
+        cc_allowed: true,
+    },
+    EventInfo {
+        key: "rollback_approved",
+        label: "Rollback approved and applied",
+        who: "Requester, flag creators and approvers",
+        default_on: false,
+        cc_allowed: true,
+    },
+    EventInfo {
+        key: "rollback_closed",
+        label: "Rollback rejected or cancelled",
+        who: "Requester, flag creators and approvers",
+        default_on: false,
+        cc_allowed: true,
+    },
+    EventInfo {
         key: "approval_requested",
         label: "Promotion needs approval",
         who: "Approvers. CC: requester and flag creators",
@@ -214,11 +242,31 @@ pub struct Approval {
     pub requester_id: Option<String>,
     /// "rejected" or "cancelled" for `ApprovalClosed`, empty otherwise.
     pub outcome: &'static str,
+    /// Set when the request is a rollback (`from == to`): the version to restore.
+    pub rollback_to: Option<i64>,
+}
+
+/// A rollback that was applied directly.
+pub struct Rollback {
+    pub ns: String,
+    pub key: String,
+    pub env: String,
+    /// The version restored, and the new version it was saved as.
+    pub restored: i64,
+    pub version: i64,
+    pub reason: String,
+    pub by: String,
+    pub by_id: Option<String>,
+    pub created_by: Option<String>,
 }
 
 impl Approval {
     pub fn flags_text(&self) -> String {
         self.flags.join(", ")
+    }
+    /// The version a rollback restores, for the rollback templates.
+    pub fn rollback_label(&self) -> String {
+        self.rollback_to.map_or("?".into(), |v| v.to_string())
     }
 }
 
@@ -284,6 +332,10 @@ pub enum Notice {
     FlagConfigUpdated(FlagChange),
     FlagDeleted(FlagChange),
     ResourceSaved(Resource),
+    RollbackApplied(Rollback),
+    RollbackRequested(Approval),
+    RollbackApproved(Approval),
+    RollbackClosed(Approval),
     ApprovalRequested(Approval),
     ApprovalApproved(Approval),
     ApprovalClosed(Approval),
@@ -313,6 +365,10 @@ impl Notice {
             Notice::FlagConfigUpdated(_) => "flag_config_updated",
             Notice::FlagDeleted(_) => "flag_deleted",
             Notice::ResourceSaved(_) => "resource_saved",
+            Notice::RollbackApplied(_) => "rollback_applied",
+            Notice::RollbackRequested(_) => "rollback_requested",
+            Notice::RollbackApproved(_) => "rollback_approved",
+            Notice::RollbackClosed(_) => "rollback_closed",
             Notice::ApprovalRequested(_) => "approval_requested",
             Notice::ApprovalApproved(_) => "approval_approved",
             Notice::ApprovalClosed(_) => "approval_closed",
@@ -368,7 +424,11 @@ impl Notice {
                 to: some(&x.owner_id),
                 cc: vec![],
             },
-            Notice::ApprovalRequested(a) => {
+            Notice::RollbackApplied(x) => Audience {
+                to: [some(&x.created_by), some(&x.by_id)].concat(),
+                cc: vec![],
+            },
+            Notice::ApprovalRequested(a) | Notice::RollbackRequested(a) => {
                 let mut cc = some(&a.requester_id);
                 cc.extend(flag_creators(c, &a.ns, &a.flags).await?);
                 Audience {
@@ -376,7 +436,10 @@ impl Notice {
                     cc,
                 }
             }
-            Notice::ApprovalApproved(a) | Notice::ApprovalClosed(a) => {
+            Notice::ApprovalApproved(a)
+            | Notice::ApprovalClosed(a)
+            | Notice::RollbackApproved(a)
+            | Notice::RollbackClosed(a) => {
                 let mut to = some(&a.requester_id);
                 to.extend(flag_creators(c, &a.ns, &a.flags).await?);
                 to.extend(db::env_approvers(c, &a.to).await?);

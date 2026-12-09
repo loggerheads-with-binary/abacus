@@ -103,4 +103,4 @@ One of the values a flag can return, with a key and a JSON value. See [concepts]
 
 ## Version
 
-The integer that increases on every write to a config, used for `if_version` concurrency. See [flags](/docs/flags/#versions-and-if_version).
+The number that names a config's exact content, shared by every environment of the flag (see [versions](/docs/versions/)), used for `if_version` concurrency. New content gets the flag's next number; a config seen before keeps its number. See [flags](/docs/flags/#versions-and-if_version).

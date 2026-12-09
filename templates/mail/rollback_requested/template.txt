@@ -1,0 +1,5 @@
+{{ d.by }} asks for approval to roll {{ d.flags_text() }} in {{ d.to }} back to version {{ d.rollback_label() }} in {{ d.ns }}. Nothing changes until it is approved.
+
+Reason: {{ d.reason }}
+
+Review it in Abacus and approve or reject it: {{ url }}

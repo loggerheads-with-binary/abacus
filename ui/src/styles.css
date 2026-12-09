@@ -200,6 +200,10 @@ h1, h2, h3, h4, .ab-page-title { text-wrap: balance; }
 
 /* ---- tabs with sliding underline ---- */
 .ab-tablist { position: relative; flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none; gap: var(--s-1); border-bottom: 1px solid var(--border); }
+.ab-tablist-wrap { position: relative; }
+.ab-tab-arrow { position: absolute; top: 50%; transform: translateY(-50%); z-index: 2; box-shadow: var(--shadow-sm, 0 1px 4px rgb(0 0 0 / 30%)); }
+.ab-tab-arrow-left { left: 2px; }
+.ab-tab-arrow-right { right: 2px; }
 .ab-tablist::before { display: none; }
 .ab-tablist::-webkit-scrollbar { display: none; }
 .ab-tablist .mantine-Tabs-tab {
@@ -264,3 +268,6 @@ h1, h2, h3, h4, .ab-page-title { text-wrap: balance; }
 .ab-row-link { color: var(--text); font-weight: 600; text-decoration: none; }
 .ab-row-link:hover { text-decoration: underline; text-underline-offset: 3px; }
 .ab-flag-row[data-state="off"] .ab-flag-key { color: var(--muted); }
+
+/* ---- overview: main column spans two of three on wide screens ---- */
+@media (min-width: 75em) { .ab-overview-main { grid-column: span 2; } }

@@ -4,7 +4,7 @@ import { IconChecklist, IconSearch } from "@tabler/icons-react";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
 import { post } from "../api";
-import { EmptyState, PageHeader, ago } from "../components/ui";
+import { ApprovalRoute, EmptyState, PageHeader, ago } from "../components/ui";
 import { useAuth } from "../auth";
 import { usePaged } from "../hooks";
 import { Pager } from "../components/kit/Pager";
@@ -44,7 +44,7 @@ export function ApprovalDetail({ a, onClose }: { a: ApprovalRequest; onClose: ()
       <Group gap="xs">
         <Badge color={color[a.status]}>{a.status}</Badge>
         <Text size="sm">
-          {a.namespace}: <b>{a.from}</b> → <b>{a.to}</b>
+          {a.namespace}: <ApprovalRoute a={a} />
         </Text>
       </Group>
       <Text size="sm" c="dimmed">
@@ -81,7 +81,7 @@ export function ApprovalDetail({ a, onClose }: { a: ApprovalRequest; onClose: ()
         </Timeline>
       )}
 
-      <Text size="sm" c="dimmed">The final approval applies the configs below to {a.to}. It fails if {a.to} changed since this was requested.</Text>
+      <Text size="sm" c="dimmed">The final approval applies the configs below to {a.to}{a.from === a.to ? " as a rollback" : ""}. It fails if {a.to} changed since this was requested.</Text>
       <Accordion variant="contained" multiple>
         {a.changes.map((c) => (
           <Accordion.Item key={c.flag} value={c.flag}>
@@ -144,13 +144,13 @@ export default function Approvals() {
   const [open, setOpen] = useState<ApprovalRequest | null>(null);
   return (
     <Stack>
-      <PageHeader title="Approvals" description="Promotions into protected environments wait here for a second person to review and approve." actions={<SegmentedControl value={status} onChange={setStatus} data={["pending", "approved", "rejected", "cancelled", "all"]} />} />
+      <PageHeader title="Approvals" description="Promotions and rollbacks of protected environments wait here for a second person to review and approve." actions={<SegmentedControl value={status} onChange={setStatus} data={["pending", "approved", "rejected", "cancelled", "all"]} />} />
       <TextInput w={{ base: "100%", sm: 320 }} placeholder="Search by namespace, environment or requester…" aria-label="Search approvals" leftSection={<IconSearch size={16} />} value={search} onChange={(e) => setSearch(e.currentTarget.value)} />
       <Card p={0} style={{ overflowX: "auto" }}>
       <Table highlightOnHover verticalSpacing="sm" horizontalSpacing="md">
         <Table.Thead>
           <Table.Tr>
-            <Table.Th>Promotion</Table.Th>
+            <Table.Th>Request</Table.Th>
             <Table.Th>Flags</Table.Th>
             <Table.Th>Requested by</Table.Th>
             <Table.Th>Approvals</Table.Th>
@@ -162,7 +162,7 @@ export default function Approvals() {
           {(q.data?.items ?? []).map((a) => (
             <Table.Tr key={a.id} style={{ cursor: "pointer" }} onClick={() => setOpen(a)}>
               <Table.Td>
-                {a.namespace}: {a.from} → <b>{a.to}</b>
+                {a.namespace}: <ApprovalRoute a={a} />
               </Table.Td>
               <Table.Td>{a.changes.map((c) => c.flag).join(", ")}</Table.Td>
               <Table.Td>{a.requested_by}</Table.Td>
@@ -180,7 +180,7 @@ export default function Approvals() {
       {q.data?.total === 0 && (term ? <EmptyState icon={IconSearch} title="No matching requests" text="Try a different search." /> : <EmptyState icon={IconChecklist} title={status === "pending" ? "You're all caught up" : "Nothing here"} text={status === "pending" ? "No promotions are waiting for approval." : "No requests with this status."} />)}
       </Card>
       <Pager data={q.data} page={q.page} onPage={q.setPage} perPage={perPage} onPerPage={setPerPage} noun="requests" />
-      <Modal opened={!!open} onClose={() => setOpen(null)} title="Promotion request" size="lg">
+      <Modal opened={!!open} onClose={() => setOpen(null)} title={open?.from === open?.to ? "Rollback request" : "Promotion request"} size="lg">
         {open && <ApprovalDetail a={open} onClose={() => setOpen(null)} />}
       </Modal>
     </Stack>

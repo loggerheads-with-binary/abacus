@@ -58,7 +58,7 @@ Every message, and what to do about it, is on the [errors](/docs/errors/) page.
 
 ## Changing flag configs safely
 
-A flag has one config per environment, and each config carries a **version**. When you save, send the version you read as `if_version`; if someone else saved in between you get `409` instead of silently overwriting their change. `if_version: 0` means "create, and fail if it already exists". See [Set a flag's configuration](/docs/api/flags/put-flag-config/).
+A flag has one config per environment, and each config carries a **version**, a number per flag that is the same in every environment that has that config. When you save, send the version you read as `if_version`; if someone else saved in between you get `409` instead of silently overwriting their change. `if_version: 0` means "create, and fail if it already exists". See [Set a flag's configuration](/docs/api/flags/put-flag-config/).
 
 ## Find the endpoint you need
 

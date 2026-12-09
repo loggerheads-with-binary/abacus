@@ -49,6 +49,9 @@ A rule can run any strategy for the subjects it matches, so region and plan targ
 - `phased` before its first step serves `off_variant`, as it does outside rules.
 - The evaluation reports the reason `rule_strategy` and the index of the rule in `rule`.
 - The dashboard's rule editor offers **Serve: Variant, Percentage split or Strategy**, with the same strategy editor as the environment.
+## Plans
+Admins keep the list of plan names in the dashboard under **System, Plans** (`GET /v1/plans`, `POST /v1/plans`, `DELETE /v1/plans/{name}`). It seeds `free`, `trial`, `starter`, `pro`, `team`, `business` and `enterprise` and is what the plan pickers in rules and segments offer. Matching is unchanged: a rule matches the exact plan string the caller sends, listed or not. Delete a stale plan once no flag config or segment names it; otherwise the delete is a `409` that lists them. The list is global and is exported and imported with the `geo` kind.
+
 ## Country groups
 A country group is a named list of countries, global like tags, that rules and segments name in `country_groups`. These are built in and cannot be changed:
 | Group | Countries |

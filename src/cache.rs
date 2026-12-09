@@ -11,6 +11,12 @@ use libsql::Database;
 use redis::{AsyncCommands, Script, aio::ConnectionManager};
 use std::{future::Future, time::Duration};
 
+#[derive(serde::Deserialize)]
+struct Cached {
+    v: i64,
+    c: EnvConfig,
+}
+
 const SET_IF_NEWER: &str = r#"
 local cur = redis.call('GET', KEYS[1])
 if cur then
@@ -127,16 +133,17 @@ impl Cache {
         key: &str,
         env: &str,
     ) -> Result<Option<(i64, EnvConfig)>, AppError> {
-        if let Some((v, j)) = self.get_raw(&cfg_key(ns, key, env)).await
-            && let Ok(cfg) = serde_json::from_str(&j)
+        // stored as {"v": version tag, "c": config}; the ordering key beside it is the row's `rev`
+        if let Some((_, j)) = self.get_raw(&cfg_key(ns, key, env)).await
+            && let Ok(w) = serde_json::from_str::<Cached>(&j)
         {
-            return Ok(Some((v, cfg)));
+            return Ok(Some((w.v, w.c)));
         }
-        let r = db::get_config(&db::connect(db).await?, ns, key, env).await?;
-        if let Some((v, cfg)) = &r {
-            self.put_config(ns, key, env, *v, cfg).await;
+        let r = db::get_config_full(&db::connect(db).await?, ns, key, env).await?;
+        if let Some((v, rev, cfg)) = &r {
+            self.put_config(ns, key, env, *v, *rev, cfg).await;
         }
-        Ok(r)
+        Ok(r.map(|(v, _, cfg)| (v, cfg)))
     }
 
     pub async fn segment(
@@ -178,11 +185,19 @@ impl Cache {
         }
     }
 
-    pub async fn put_config(&self, ns: &str, key: &str, env: &str, version: i64, cfg: &EnvConfig) {
+    pub async fn put_config(
+        &self,
+        ns: &str,
+        key: &str,
+        env: &str,
+        version: i64,
+        rev: i64,
+        cfg: &EnvConfig,
+    ) {
         if self.enabled()
-            && let Ok(j) = serde_json::to_string(cfg)
+            && let Ok(j) = serde_json::to_string(&serde_json::json!({ "v": version, "c": cfg }))
         {
-            self.set_raw(&cfg_key(ns, key, env), version, &j).await;
+            self.set_raw(&cfg_key(ns, key, env), rev, &j).await;
         }
     }
 

@@ -69,7 +69,7 @@ See [strategies](/docs/strategies/).
 
 ## Versions and if_version
 
-Each config has a version that starts at 1 and increases by 1 on every write, including [promotions](/docs/promotion/). `if_version` controls concurrency:
+Each config has a [version](/docs/versions/): a number per flag that names its exact content, the same in every environment. A new config gets the flag's next number; a config the flag has had before keeps its old one, so the version can go back down on a rollback. `if_version` controls concurrency:
 
 | `if_version` | Behaviour |
 |---|---|

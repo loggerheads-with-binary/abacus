@@ -15,11 +15,13 @@ mod model;
 mod notice;
 mod paging;
 mod passkeys;
+mod plans;
 mod schemas;
 mod segments;
 mod system;
 mod tags;
 mod users;
+mod versions;
 
 use axum::http::{HeaderValue, Method, header};
 use std::{env, sync::Arc};

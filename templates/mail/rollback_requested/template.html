@@ -1,0 +1,7 @@
+{% extends "mail/_layout.html" %}
+{% block title %}Rollback approval needed in Abacus{% endblock %}
+{% block heading %}Rollback needs approval{% endblock %}
+{% block body %}
+<p style="margin:0 0 16px 0;"><strong style="color:#1f1a3d;">{{ d.by }}</strong> asks for approval to roll <strong style="color:#4230a0;">{{ d.flags_text() }}</strong> in <strong>{{ d.to }}</strong> back to version <strong>{{ d.rollback_label() }}</strong> in <strong>{{ d.ns }}</strong>. Nothing changes until it is approved.</p>
+<p style="margin:0;font-size:14px;color:#6b6590;"><strong>Reason:</strong> {{ d.reason }}</p>
+{% endblock %}

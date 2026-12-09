@@ -1,4 +1,5 @@
-import { Tabs as MTabs, type TabsListProps } from "@mantine/core";
+import { ActionIcon, Tabs as MTabs, type TabsListProps } from "@mantine/core";
+import { IconChevronLeft, IconChevronRight } from "@tabler/icons-react";
 import { useLayoutEffect, useRef, useState } from "react";
 
 /**
@@ -8,6 +9,13 @@ import { useLayoutEffect, useRef, useState } from "react";
 function List({ children, className, ...rest }: TabsListProps) {
   const ref = useRef<HTMLDivElement>(null);
   const [bar, setBar] = useState({ x: 0, w: 0 });
+  const [more, setMore] = useState({ left: false, right: false });
+  const measure = () => {
+    const l = ref.current;
+    if (!l) return;
+    const left = l.scrollLeft > 1, right = l.scrollLeft + l.clientWidth < l.scrollWidth - 1;
+    setMore((m) => (m.left === left && m.right === right ? m : { left, right }));
+  };
 
   // runs after every render: the active tab changes through the parent's state, and setState bails out when nothing moved
   useLayoutEffect(() => {
@@ -17,6 +25,7 @@ function List({ children, className, ...rest }: TabsListProps) {
     const x = tab.offsetLeft;
     const w = tab.offsetWidth;
     setBar((b) => (b.x === x && b.w === w ? b : { x, w }));
+    measure();
   });
 
   useLayoutEffect(() => {
@@ -25,16 +34,27 @@ function List({ children, className, ...rest }: TabsListProps) {
     const ro = new ResizeObserver(() => {
       const tab = list.querySelector<HTMLElement>('[role="tab"][aria-selected="true"]');
       if (tab) setBar({ x: tab.offsetLeft, w: tab.offsetWidth });
+      measure();
     });
     ro.observe(list);
     return () => ro.disconnect();
   }, []);
 
+  const scroll = (d: number) => ref.current?.scrollBy({ left: d * ref.current.clientWidth * 0.6, behavior: "smooth" });
+  const arrow = (side: "left" | "right") => (
+    <ActionIcon variant="default" size="sm" radius="xl" aria-label={`Scroll tabs ${side}`} className={`ab-tab-arrow ab-tab-arrow-${side}`} onClick={() => scroll(side === "left" ? -1 : 1)}>
+      {side === "left" ? <IconChevronLeft size={14} /> : <IconChevronRight size={14} />}
+    </ActionIcon>
+  );
   return (
-    <MTabs.List ref={ref} className={`ab-tablist ${className ?? ""}`} {...rest}>
-      {children}
-      <span className="ab-tab-bar" aria-hidden style={{ transform: `translateX(${bar.x}px)`, width: bar.w, opacity: bar.w ? 1 : 0 }} />
-    </MTabs.List>
+    <div className="ab-tablist-wrap">
+      {more.left && arrow("left")}
+      <MTabs.List ref={ref} onScroll={measure} className={`ab-tablist ${className ?? ""}`} {...rest}>
+        {children}
+        <span className="ab-tab-bar" aria-hidden style={{ transform: `translateX(${bar.x}px)`, width: bar.w, opacity: bar.w ? 1 : 0 }} />
+      </MTabs.List>
+      {more.right && arrow("right")}
+    </div>
   );
 }
 

@@ -33,12 +33,12 @@ export default function Shell() {
         { to: "/overview", label: "Overview", icon: IconLayoutDashboard },
         { to: "/flags", label: "Flags", icon: IconFlag },
         { to: "/segments", label: "Segments", icon: IconUsersGroup },
-        { to: "/approvals", label: "Approvals", icon: IconChecklist, badge: pending },
       ],
     },
     {
       title: "Govern",
       items: [
+        { to: "/approvals", label: "Approvals", icon: IconChecklist, badge: pending },
         { to: "/analytics", label: "Analytics", icon: IconChartBar },
         { to: "/audit", label: "Audit log", icon: IconHistory },
         ...(isAdmin ? [{ to: "/system", label: "System", icon: IconTool }] : []),

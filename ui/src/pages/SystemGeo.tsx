@@ -1,5 +1,5 @@
-import { Badge, Button, Card, Group, MultiSelect, Select, Stack, TagsInput, Text, TextInput, Title, Tooltip } from "@mantine/core";
-import { IconTrash } from "@tabler/icons-react";
+import { ActionIcon, Badge, Button, Card, Group, MultiSelect, Select, Stack, TagsInput, Text, TextInput, Title, Tooltip } from "@mantine/core";
+import { IconPencil, IconTrash } from "@tabler/icons-react";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
 import { del, post, put } from "../api";
@@ -122,15 +122,22 @@ export function Regions() {
 
 function GroupRow({ group, all, canEdit }: { group: CountryGroup; all: CountryGroup[]; canEdit: boolean }) {
   const qc = useQueryClient();
+  const [editing, setEditing] = useState(false);
   const [description, setDescription] = useState(group.description);
   const [countries, setCountries] = useState(group.countries);
   const editable = canEdit && !group.builtin;
   const dirty = description !== group.description || countries.join() !== group.countries.join();
   const done = () => void qc.invalidateQueries({ queryKey: ["country-groups"] });
+  const cancel = () => {
+    setDescription(group.description);
+    setCountries(group.countries);
+    setEditing(false);
+  };
   const save = useMutation({
     mutationFn: () => put(`/v1/geo/groups/${group.name}`, { description, countries }),
     onSuccess: () => {
       notifyOk(`Saved ${group.name}`);
+      setEditing(false);
       done();
     },
     onError: (e) => notifyError(e, "Could not save"),
@@ -143,23 +150,32 @@ function GroupRow({ group, all, canEdit }: { group: CountryGroup; all: CountryGr
     },
     onError: (e) => notifyError(e, "Could not delete"),
   });
+  const used = !!group.used_by?.length;
   return (
     <Card padding="md">
-      <Group align="flex-start" wrap="wrap" gap="md">
-        <Stack gap={4} miw={150}>
+      <Group align="flex-start" wrap="nowrap" gap="md">
+        <Stack gap={4} w={170} style={{ flexShrink: 0 }}>
           <Badge size="lg" variant="light" tt="none" color={group.builtin ? "gray" : "blue"}>
             {group.name}
           </Badge>
           <Text size="xs" c="dimmed">
-            {group.builtin ? "built in" : `${countries.length} countries`}
+            {group.builtin ? "Built-In" : "User Defined"} ({group.countries.length})
           </Text>
         </Stack>
-        <Stack gap="xs" style={{ flex: 1, minWidth: 280 }}>
-          {editable ? (
+        <Stack gap="xs" style={{ flex: 1, minWidth: 0 }}>
+          {editing ? (
             <>
               <TextInput label="Description" value={description} onChange={(e) => setDescription(e.currentTarget.value)} />
               <MultiSelect label="Countries" searchable data={COUNTRIES} value={countries} onChange={setCountries} />
               <AddFromGroup all={all} onPick={(c) => setCountries([...new Set([...countries, ...c])].sort())} />
+              <Group gap="xs">
+                <Button size="xs" disabled={!dirty || !countries.length} loading={save.isPending} onClick={() => save.mutate()}>
+                  Save
+                </Button>
+                <Button size="xs" variant="subtle" onClick={cancel}>
+                  Cancel
+                </Button>
+              </Group>
             </>
           ) : (
             <>
@@ -169,21 +185,23 @@ function GroupRow({ group, all, canEdit }: { group: CountryGroup; all: CountryGr
               </Text>
             </>
           )}
-          {!group.builtin && !!group.used_by?.length && (
+          {used && (
             <Text size="xs" c="dimmed">
-              Used by {group.used_by.join(", ")}
+              Used by {group.used_by!.join(", ")}
             </Text>
           )}
         </Stack>
-        {editable && (
-          <Group>
-            <Button disabled={!dirty || !countries.length} loading={save.isPending} onClick={() => save.mutate()}>
-              Save
-            </Button>
-            <Tooltip label={group.used_by?.length ? "Remove it from the rules that use it first" : "Delete this group"}>
-              <Button variant="subtle" color="red" leftSection={<IconTrash size={14} />} disabled={!!group.used_by?.length} loading={remove.isPending} onClick={() => window.confirm(`Delete ${group.name}?`) && remove.mutate()}>
-                Delete
-              </Button>
+        {editable && !editing && (
+          <Group gap={4} wrap="nowrap">
+            <Tooltip label="Edit">
+              <ActionIcon variant="subtle" color="gray" aria-label={`Edit ${group.name}`} onClick={() => setEditing(true)}>
+                <IconPencil size={16} />
+              </ActionIcon>
+            </Tooltip>
+            <Tooltip label={used ? "Remove it from the rules that use it first" : "Delete"}>
+              <ActionIcon variant="subtle" color="red" aria-label={`Delete ${group.name}`} disabled={used} loading={remove.isPending} onClick={() => window.confirm(`Delete ${group.name}?`) && remove.mutate()}>
+                <IconTrash size={16} />
+              </ActionIcon>
             </Tooltip>
           </Group>
         )}
@@ -252,6 +270,7 @@ function AddGroup({ all }: { all: CountryGroup[] }) {
 export function CountryGroups() {
   const { isAdmin } = useAuth();
   const groups = useCountryGroups().data ?? [];
+  const ordered = [...groups.filter((g) => !g.builtin), ...groups.filter((g) => g.builtin)]; // user defined first
   return (
     <Stack gap="xs">
       <div>
@@ -260,7 +279,7 @@ export function CountryGroups() {
           Named sets of countries for targeting rules and segments. The continents (AF, AN, AS, EUROPE, NA, OC, SA), AMERICAS, EU and EEA are built in. Make your own for anything else, such as NORDICS or your sales territories. Changing a group changes every rule that uses it, in every environment, right away. Names such as NA mean North America here, not Namibia.
         </Text>
       </div>
-      {groups.map((g) => (
+      {ordered.map((g) => (
         <GroupRow key={`${g.name}-${g.description}-${g.countries.join()}`} group={g} all={groups} canEdit={isAdmin} />
       ))}
       {isAdmin && <AddGroup all={groups} />}

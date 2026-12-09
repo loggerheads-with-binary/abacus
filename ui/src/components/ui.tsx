@@ -159,3 +159,16 @@ export function SchemaFile({ onLoad, loading }: { onLoad: (schema: unknown, name
     />
   );
 }
+
+/** "from → to" for a promotion request, "Rollback of env to vN" for a rollback request (from === to). */
+export function ApprovalRoute({ a }: { a: { from: string; to: string; changes: { rollback_to?: number }[] } }) {
+  return a.from === a.to ? (
+    <>
+      Rollback of <b>{a.to}</b> to v{a.changes[0]?.rollback_to}
+    </>
+  ) : (
+    <>
+      {a.from} → <b>{a.to}</b>
+    </>
+  );
+}

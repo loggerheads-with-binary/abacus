@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: abacus API
-  version: 0.1.0
+  version: 0.1.8
   summary: Feature flags and A/B testing service.
   description: |
     abacus serves **flags** (boolean) and **multivariate experiments** (A/B/n) per namespace and environment.
@@ -57,6 +57,8 @@ tags:
     description: Named, reusable groups of countries, regions and plans that targeting rules refer to.
   - name: Targeting
     description: Shared geography for targeting rules, namely country groups (continents, EU, custom) and regions with their aliases.
+  - name: Versions
+    description: Saved config versions per flag and environment, with names, comments and rollback.
   - name: Promotion
     description: Copy configuration from one environment to another, with a dry-run preview.
   - name: Approvals
@@ -672,7 +674,7 @@ paths:
                 type: object
                 required: [version]
                 properties:
-                  version: { type: integer, format: int64, description: The new version number (starts at 1). }
+                  version: { type: integer, format: int64, description: "The config's version: the flag's existing number if some environment has had exactly this config, else its next number. Saving what the environment already has returns the current one." }
               example: { version: 5 }
         '400':
           description: The config does not validate against the flag.
@@ -1457,6 +1459,7 @@ paths:
                 edit_environments: { type: array, items: { type: string } }
                 write: { type: boolean }
                 approval_envs: { type: array, items: { type: string } }
+                version_envs: { type: array, items: { type: string }, description: Environments where the user may roll configs back (Version Management). }
                 add_users: { type: boolean }
                 delete_users: { type: boolean }
                 approve: { type: boolean }
@@ -1907,6 +1910,148 @@ paths:
         '422': { $ref: '#/components/responses/MalformedBody' }
 
   # ------------------------------------------------------------------ system & schemas
+  /v1/plans:
+    get:
+      tags: [Targeting]
+      operationId: listPlans
+      summary: List plans
+      description: 'The plan names offered to targeting rules and segments, each with `used_by`: the configs and segments that name it. Rules still match the exact plan string a caller sends. **Access:** any signed-in user or key.'
+      responses:
+        '200': { description: Plans., content: { application/json: { schema: { type: array, items: { $ref: '#/components/schemas/Plan' } } } } }
+    post:
+      tags: [Targeting]
+      operationId: createPlan
+      summary: Add a plan
+      description: 'Names are 1-64 letters, digits, `-`, `_` or `.`. **Access:** admin.'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/PlanBody' }
+            example: { name: growth, description: Mid-market }
+      responses:
+        '200': { description: Created. }
+        '400': { description: Bad name or description. }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '409': { description: The name exists. }
+  /v1/plans/{name}:
+    parameters:
+      - { name: name, in: path, required: true, schema: { type: string } }
+    delete:
+      tags: [Targeting]
+      operationId: deletePlan
+      summary: Delete a plan
+      description: '**Access:** admin. A plan still named by a config rule or a segment is a `409` that lists them.'
+      responses:
+        '200': { description: Deleted. }
+        '404': { description: No such plan. }
+        '409': { description: Still targeted. }
+  /v1/namespaces/{ns}/flags/{key}/envs/{env}/versions:
+    parameters:
+      - { name: ns, in: path, required: true, schema: { type: string } }
+      - { name: key, in: path, required: true, schema: { type: string } }
+      - { name: env, in: path, required: true, schema: { type: string } }
+    get:
+      tags: [Versions]
+      operationId: listFlagVersions
+      summary: List saved versions of a flag in an environment
+      description: 'Versions are numbered per flag, so one number means the same config in every environment. Lists the versions this environment has been on, newest first, at most 200, each with `also_in` (the other environments that have it). `can_roll_back` says whether the caller holds Version Management here. **Access:** read access to the namespace and environment.'
+      responses:
+        '200':
+          description: Versions.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  versions: { type: array, items: { $ref: '#/components/schemas/FlagVersion' } }
+                  can_roll_back: { type: boolean }
+                  needs_approval: { type: boolean, description: A rollback here would be held for approval for the caller. }
+  /v1/namespaces/{ns}/flags/{key}/envs/{env}/versions/{v}:
+    parameters:
+      - { name: ns, in: path, required: true, schema: { type: string } }
+      - { name: key, in: path, required: true, schema: { type: string } }
+      - { name: env, in: path, required: true, schema: { type: string } }
+      - { name: v, in: path, required: true, schema: { type: integer } }
+    get:
+      tags: [Versions]
+      operationId: getFlagVersion
+      summary: One saved version with its full config
+      description: '**Access:** read access.'
+      responses:
+        '200': { description: The version., content: { application/json: { schema: { type: object, properties: { version: { type: integer }, name: { type: [string, 'null'] }, config: { $ref: '#/components/schemas/EnvConfig' } } } } } }
+        '404': { description: No such version. }
+  /v1/namespaces/{ns}/flags/{key}/envs/{env}/versions/{v}/name:
+    parameters:
+      - { name: ns, in: path, required: true, schema: { type: string } }
+      - { name: key, in: path, required: true, schema: { type: string } }
+      - { name: env, in: path, required: true, schema: { type: string } }
+      - { name: v, in: path, required: true, schema: { type: integer } }
+    put:
+      tags: [Versions]
+      operationId: nameFlagVersion
+      summary: Name a version
+      description: 'Up to 64 characters; null or empty clears it. **Access:** `write` on the namespace and environment.'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { type: object, properties: { name: { type: [string, 'null'], maxLength: 64 } } }
+            example: { name: Black Friday setup }
+      responses:
+        '200': { description: Saved. }
+        '404': { description: No such version. }
+  /v1/namespaces/{ns}/flags/{key}/envs/{env}/versions/{v}/comments:
+    parameters:
+      - { name: ns, in: path, required: true, schema: { type: string } }
+      - { name: key, in: path, required: true, schema: { type: string } }
+      - { name: env, in: path, required: true, schema: { type: string } }
+      - { name: v, in: path, required: true, schema: { type: integer } }
+    get:
+      tags: [Versions]
+      operationId: listVersionComments
+      summary: Comments on a version
+      description: '**Access:** read access.'
+      responses:
+        '200': { description: Comments, oldest first., content: { application/json: { schema: { type: array, items: { $ref: '#/components/schemas/VersionComment' } } } } }
+    post:
+      tags: [Versions]
+      operationId: commentOnVersion
+      summary: Comment on a version
+      description: '1-2000 characters. Comments cannot be edited or deleted. **Access:** read access.'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { type: object, required: [body], properties: { body: { type: string, maxLength: 2000 } } }
+      responses:
+        '200': { description: Added. }
+        '400': { description: Empty or too long. }
+  /v1/namespaces/{ns}/flags/{key}/envs/{env}/versions/{v}/rollback:
+    parameters:
+      - { name: ns, in: path, required: true, schema: { type: string } }
+      - { name: key, in: path, required: true, schema: { type: string } }
+      - { name: env, in: path, required: true, schema: { type: string } }
+      - { name: v, in: path, required: true, schema: { type: integer } }
+    post:
+      tags: [Versions]
+      operationId: rollbackFlagVersion
+      summary: Roll an environment back to a version
+      description: |
+        Puts the environment back on version `v`, which it must have been on; history is not rewritten and no new number is created.
+        **Access:** Version Management (`version_envs`) in the environment plus `write` there. API keys never hold it.
+        Where a promotion into the environment would need approval (`required_approvals`, or the caller's `approval_envs`),
+        nothing is applied: a `reason` is required, an approval request is created (its `from` and `to` are both this
+        environment and its change carries `rollback_to`) and the response holds `pending_approval`. Otherwise the new
+        version is live at once. Refused (`400`) if the old config no longer fits the flag's variants, segments or country groups.
+      requestBody:
+        content:
+          application/json:
+            schema: { type: object, properties: { if_version: { type: integer, description: 'The version the environment is on now; `409` if it moved.' }, reason: { type: string, maxLength: 1000, description: Required when approval is needed; otherwise optional and kept in the audit log. } } }
+      responses:
+        '200': { description: 'Rolled back (`version`), or held for approval (`pending_approval`, `required_approvals`).', content: { application/json: { schema: { type: object, properties: { version: { type: integer }, rolled_back_to: { type: integer }, pending_approval: { type: string, format: uuid }, required_approvals: { type: integer } } } } } }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '409': { description: The environment moved since `if_version`. }
   /v1/geo/groups:
     get:
       tags: [Targeting]
@@ -2683,6 +2828,38 @@ components:
         builtin: { type: boolean }
         countries: { type: array, items: { type: string, pattern: '^[A-Z]{2}$' } }
         used_by: { type: array, items: { type: string }, description: Custom groups only. }
+    Plan:
+      type: object
+      properties:
+        name: { type: string }
+        description: { type: string }
+        created_by: { type: [string, 'null'] }
+        used_by: { type: array, items: { type: string }, description: Configs and segments that name the plan. }
+    PlanBody:
+      type: object
+      required: [name]
+      properties:
+        name: { type: string, pattern: '^[A-Za-z0-9_.-]{1,64}$' }
+        description: { type: string, maxLength: 200 }
+    FlagVersion:
+      type: object
+      properties:
+        version: { type: integer }
+        name: { type: [string, 'null'] }
+        created_by: { type: [string, 'null'], description: Who first saved this config, in any environment. }
+        created_at: { type: string, format: date-time }
+        applied_by: { type: [string, 'null'], description: Who last applied it to this environment. }
+        applied_at: { type: string, format: date-time }
+        also_in: { type: array, items: { type: string }, description: Other environments that have been on this version. }
+        comments: { type: integer }
+        current: { type: boolean }
+    VersionComment:
+      type: object
+      properties:
+        id: { type: integer }
+        author: { type: string }
+        body: { type: string }
+        created_at: { type: string, format: date-time }
     CountryGroupBody:
       type: object
       required: [countries]
@@ -2744,7 +2921,7 @@ components:
       type: object
       required: [version, config]
       properties:
-        version: { type: integer, format: int64, description: Bumped on every write. }
+        version: { type: integer, format: int64, description: "The flag's version number for this exact config; the same in every environment that has it (see Versions)." }
         config: { $ref: '#/components/schemas/EnvConfig' }
 
     PutConfigRequest:
@@ -2849,6 +3026,7 @@ components:
         flag: { type: string }
         expected_version: { type: integer, format: int64, description: Target config version when requested (0 = did not exist). Approval fails if it moved. }
         config: { $ref: '#/components/schemas/EnvConfig' }
+        rollback_to: { type: integer, description: 'Rollback requests only (`from` equals `to`): the version being restored.' }
 
     AccessLogRow:
       type: object
@@ -2987,6 +3165,7 @@ components:
         add_users: { type: boolean }
         delete_users: { type: boolean }
         approve: { type: boolean, description: 'May approve or reject promotions, only in environments whose `approvers` list names them. Admins can revoke it per user (PATCH /v1/users/{username}).' }
+        version_envs: { type: array, items: { type: string }, description: 'Version Management: environments where the user may roll a config back. `["*"]` for all. Admins hold it everywhere; API keys never do.' }
 
     Role:
       type: string
@@ -3026,6 +3205,7 @@ components:
         add_users: { type: boolean, default: false }
         delete_users: { type: boolean, default: false }
         approve: { type: boolean, default: false }
+        version_envs: { type: array, items: { type: string }, default: [], description: Version Management environments. }
 
     LoginRequest:
       type: object

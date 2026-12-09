@@ -5,6 +5,8 @@ description: How promotions into protected environments are held for another use
 
 Approvals add a second pair of eyes to changes in the environments that matter. A user whose `approval_envs` include `prod` cannot edit `prod` directly; their [promotion](/docs/promotion/) into it becomes a pending request that someone else must approve before anything changes.
 
+Rollbacks of an approval-gated environment use the same flow: see [rollback approvals](/docs/versions/#environments-that-need-approval).
+
 ## Who needs approval
 
 `approval_envs` is a list on a [user](/docs/users-and-roles/#permission-fields), for example `["prod"]` (`["*"]` means every environment). It is inherited in two ways:
@@ -48,4 +50,4 @@ The snapshot remembers the target version it was based on. If the target config 
 
 `POST /v1/approvals/{id}/cancel` withdraws a pending request. The requester (or, for a key, the user who minted it) and any admin may do it.
 
-All steps are written to the [audit log](/docs/audit-log/): `approval.request`, `approval.approve`, `approval.reject` and `approval.cancel`. There are no notifications and no multi-approver rules, see [limitations](/docs/limitations/).
+All steps are written to the [audit log](/docs/audit-log/): `approval.request`, `approval.approve`, `approval.reject` and `approval.cancel`. Rollbacks and promotions each have their own [email events](/docs/versions/#emails).

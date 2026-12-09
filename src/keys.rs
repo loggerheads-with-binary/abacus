@@ -197,6 +197,7 @@ async fn create_key(State(s): State<AppState>, h: HeaderMap, Json(b): Json<NewKe
                 add_users: false,
                 delete_users: false,
                 approve: false,
+                version_envs: vec![],
             }
         }
     };

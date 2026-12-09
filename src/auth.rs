@@ -69,6 +69,8 @@ pub struct Perms {
     pub delete_users: bool,
     /// May decide promotions, but only in environments whose approver list names them. Revocable per user.
     pub approve: bool,
+    /// Version Management: may roll a config back, only in these environments.
+    pub version_envs: Vec<String>,
 }
 
 impl Perms {
@@ -83,6 +85,7 @@ impl Perms {
             add_users: true,
             delete_users: true,
             approve: true,
+            version_envs: vec!["*".into()],
         }
     }
 
@@ -96,6 +99,7 @@ impl Perms {
             && (!self.add_users || p.add_users)
             && (!self.delete_users || p.delete_users)
             && (!self.approve || p.approve)
+            && list_subset(&self.version_envs, &p.version_envs)
             // conservative: whoever the parent hands out access to inherits every approval requirement the parent has
             && (self.approval_envs.iter().any(|x| x == "*") || p.approval_envs.iter().all(|e| self.approval_envs.contains(e)))
     }
@@ -161,7 +165,7 @@ pub fn normalize_email(raw: &str) -> Option<String> {
     ok.then_some(e)
 }
 
-pub const USER_COLS: &str = "id, username, role, namespaces, environments, access, approval_envs, add_users, delete_users, must_change_password, password_hash IS NOT NULL, created_by, created_at, name, email, can_approve, last_login_at, edit_namespaces, edit_environments";
+pub const USER_COLS: &str = "id, username, role, namespaces, environments, access, approval_envs, add_users, delete_users, must_change_password, password_hash IS NOT NULL, created_by, created_at, name, email, can_approve, last_login_at, edit_namespaces, edit_environments, version_envs";
 
 pub fn user_from_row(r: &Row) -> Result<UserRow, AppError> {
     let role = db::s(r, 2)?;
@@ -183,6 +187,7 @@ pub fn user_from_row(r: &Row) -> Result<UserRow, AppError> {
             add_users: r.get::<i64>(7)? != 0,
             delete_users: r.get::<i64>(8)? != 0,
             approve,
+            version_envs: serde_json::from_str(&db::s(r, 19)?)?,
         }
     };
     Ok(UserRow {
@@ -248,6 +253,10 @@ impl Principal {
             && self.can_read(ns, env)
             && covers(&self.perms.edit_namespaces, ns)
             && env.is_none_or(|e| covers(&self.perms.edit_environments, e))
+    }
+    /// Version Management in `env` (and the right to see it).
+    pub fn can_roll_back(&self, ns: &str, env: &str) -> bool {
+        self.can_read(ns, Some(env)) && covers(&self.perms.version_envs, env)
     }
     pub fn needs_approval(&self, env: &str) -> bool {
         covers(&self.perms.approval_envs, env)
@@ -387,6 +396,7 @@ pub async fn authenticate_any(s: &AppState, h: &HeaderMap) -> Result<Principal, 
             add_users: false,
             delete_users: false,
             approve: false,
+            version_envs: vec![],
         };
         (perms, role == "admin")
     };
@@ -489,6 +499,7 @@ mod tests {
             add_users: false,
             delete_users: false,
             approve: false,
+            version_envs: vec![],
         }
     }
 

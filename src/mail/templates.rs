@@ -100,6 +100,34 @@ email!(
     "mail/resource_saved/template.txt"
 );
 email!(
+    RollbackAppliedH,
+    RollbackAppliedT,
+    Rollback,
+    "mail/rollback_applied/template.html",
+    "mail/rollback_applied/template.txt"
+);
+email!(
+    RollbackReqH,
+    RollbackReqT,
+    Approval,
+    "mail/rollback_requested/template.html",
+    "mail/rollback_requested/template.txt"
+);
+email!(
+    RollbackOkH,
+    RollbackOkT,
+    Approval,
+    "mail/rollback_approved/template.html",
+    "mail/rollback_approved/template.txt"
+);
+email!(
+    RollbackClosedH,
+    RollbackClosedT,
+    Approval,
+    "mail/rollback_closed/template.html",
+    "mail/rollback_closed/template.txt"
+);
+email!(
     ApprovalReqH,
     ApprovalReqT,
     Approval,
@@ -213,6 +241,45 @@ pub fn render(n: &Notice, url: &str) -> Result<Outgoing, String> {
             format!("{} {}", d.label(), d.verb()),
             ResourceH { d, url },
             ResourceT { d, url },
+        ),
+        Notice::RollbackApplied(d) => both(
+            format!(
+                "{}/{} rolled back to v{} in {}",
+                d.ns, d.key, d.restored, d.env
+            ),
+            RollbackAppliedH { d, url },
+            RollbackAppliedT { d, url },
+        ),
+        Notice::RollbackRequested(d) => both(
+            format!(
+                "Rollback approval needed: {} in {} to v{}",
+                d.flags_text(),
+                d.to,
+                d.rollback_label()
+            ),
+            RollbackReqH { d, url },
+            RollbackReqT { d, url },
+        ),
+        Notice::RollbackApproved(d) => both(
+            format!(
+                "Rollback approved: {} in {} to v{}",
+                d.flags_text(),
+                d.to,
+                d.rollback_label()
+            ),
+            RollbackOkH { d, url },
+            RollbackOkT { d, url },
+        ),
+        Notice::RollbackClosed(d) => both(
+            format!(
+                "Rollback {}: {} in {} to v{}",
+                d.outcome,
+                d.flags_text(),
+                d.to,
+                d.rollback_label()
+            ),
+            RollbackClosedH { d, url },
+            RollbackClosedT { d, url },
         ),
         Notice::ApprovalRequested(d) => both(
             format!(
@@ -329,6 +396,7 @@ mod tests {
             by: "user:alice".into(),
             requester_id: None,
             outcome: "rejected",
+            rollback_to: None,
         };
         let all = [
             Notice::UserInvited(Invite {
@@ -368,6 +436,31 @@ mod tests {
                 by: "user:alice".into(),
                 by_id: None,
                 created_by: None,
+            }),
+            Notice::RollbackApplied(Rollback {
+                ns: "default".into(),
+                key: "checkout".into(),
+                env: "prod".into(),
+                restored: 4,
+                version: 8,
+                reason: "bad deploy".into(),
+                by: "user:alice".into(),
+                by_id: None,
+                created_by: None,
+            }),
+            Notice::RollbackRequested(Approval {
+                outcome: "",
+                rollback_to: Some(4),
+                ..a()
+            }),
+            Notice::RollbackApproved(Approval {
+                outcome: "",
+                rollback_to: Some(4),
+                ..a()
+            }),
+            Notice::RollbackClosed(Approval {
+                rollback_to: Some(4),
+                ..a()
             }),
             Notice::ApprovalRequested(Approval { outcome: "", ..a() }),
             Notice::ApprovalApproved(Approval { outcome: "", ..a() }),
